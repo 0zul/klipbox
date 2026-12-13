@@ -129,11 +129,31 @@ async fn probe_version(program: &Path, arg: &str) -> Option<String> {
 }
 
 fn find_in_path(binary_name: &str) -> Option<PathBuf> {
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        let candidate = dir.join(binary_name);
-        if candidate.is_file() {
-            return Some(candidate);
+    if let Some(path_var) = std::env::var_os("PATH") {
+        for dir in std::env::split_paths(&path_var) {
+            let candidate = dir.join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    // macOS .app bundles launched from Finder do not inherit Homebrew/local bin paths
+    #[cfg(target_os = "macos")]
+    {
+        for dir in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            let candidate = Path::new(dir).join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    #[cfg(target_os = "linux")]
+    {
+        for dir in ["/usr/local/bin", "/usr/bin"] {
+            let candidate = Path::new(dir).join(binary_name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
         }
     }
     None
@@ -342,27 +362,36 @@ where
     })
 }
 
-/// Download & extract official `ffmpeg` essentials into Klipbox AppData `bin/`.
+/// Download & extract official `ffmpeg` into Klipbox AppData `bin/` (Windows, macOS, Linux).
 pub async fn install_ffmpeg<F>(mut on_progress: F) -> Result<BinaryState>
 where
     F: FnMut(String, f32),
 {
-    if !cfg!(target_os = "windows") {
+    let url = if cfg!(target_os = "windows") {
+        "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+    } else if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
+        "https://ffmpeg.martin-riedl.de/redirect/latest/macos/arm64/release/ffmpeg.zip"
+    } else if cfg!(all(target_os = "macos", target_arch = "x86_64")) {
+        "https://ffmpeg.martin-riedl.de/redirect/latest/macos/amd64/release/ffmpeg.zip"
+    } else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+        "https://ffmpeg.martin-riedl.de/redirect/latest/linux/arm64/release/ffmpeg.zip"
+    } else if cfg!(target_os = "linux") {
+        "https://ffmpeg.martin-riedl.de/redirect/latest/linux/amd64/release/ffmpeg.zip"
+    } else {
         return Err(anyhow!(
-            "Automatic ffmpeg download is currently configured for Windows. Please install ffmpeg via your package manager."
+            "Automatic ffmpeg download is not available for this platform. Please install ffmpeg via your package manager."
         ));
-    }
+    };
 
-    let url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
     on_progress("Connecting to ffmpeg builds...".into(), 5.0);
 
     let client = reqwest::Client::builder()
-        .user_agent("Klipbox/0.1")
+        .user_agent("Klipbox/0.14")
         .build()?;
     let resp = client.get(url).send().await?.error_for_status()?;
     let total = resp.content_length().unwrap_or(0);
 
-    let zip_path = runtime::bin_dir().join("ffmpeg-essentials.zip");
+    let zip_path = runtime::bin_dir().join("ffmpeg-release.zip");
     let mut file = tokio::fs::File::create(&zip_path).await?;
 
     let mut downloaded: u64 = 0;
@@ -379,7 +408,7 @@ where
     file.flush().await?;
     drop(file);
 
-    on_progress("Extracting ffmpeg.exe & ffprobe.exe...".into(), 85.0);
+    on_progress("Extracting ffmpeg...".into(), 85.0);
     let zip_clone = zip_path.clone();
     let bin_dir = runtime::bin_dir();
     tokio::task::spawn_blocking(move || -> Result<()> {
@@ -388,12 +417,26 @@ where
         for i in 0..archive.len() {
             let mut entry = archive.by_index(i)?;
             let name = entry.name().to_string();
-            if name.ends_with("/bin/ffmpeg.exe") || name.ends_with("/bin/ffprobe.exe") {
+            let is_target = if cfg!(target_os = "windows") {
+                name.ends_with("/bin/ffmpeg.exe") || name.ends_with("/bin/ffprobe.exe")
+            } else {
+                name == "ffmpeg"
+                    || name.ends_with("/ffmpeg")
+                    || name == "ffprobe"
+                    || name.ends_with("/ffprobe")
+            };
+            if is_target {
                 let out_name = Path::new(&name)
                     .file_name()
                     .ok_or_else(|| anyhow!("invalid zip entry"))?;
-                let mut out_file = std::fs::File::create(bin_dir.join(out_name))?;
+                let out_path = bin_dir.join(out_name);
+                let mut out_file = std::fs::File::create(&out_path)?;
                 std::io::copy(&mut entry, &mut out_file)?;
+                #[cfg(unix)]
+                {
+                    use std::os::unix::fs::PermissionsExt;
+                    let _ = std::fs::set_permissions(&out_path, std::fs::Permissions::from_mode(0o755));
+                }
             }
         }
         let _ = std::fs::remove_file(&zip_clone);
@@ -420,9 +463,12 @@ where
     F: FnMut(String, f32),
 {
     if !cfg!(target_os = "windows") {
-        return Err(anyhow!(
-            "Automatic aria2c download is currently configured for Windows. Please install aria2 via your package manager."
-        ));
+        let hint = if cfg!(target_os = "macos") {
+            "On macOS, install aria2 via Homebrew (`brew install aria2`) and click Re-scan."
+        } else {
+            "On Linux, install aria2 via your package manager (`sudo apt install aria2`) and click Re-scan."
+        };
+        return Err(anyhow!(hint));
     }
 
     let url = "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip";
