@@ -56,6 +56,46 @@ impl Platform {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum BrowserCookies {
+    #[default]
+    None,
+    Chrome,
+    Edge,
+    Firefox,
+    Brave,
+}
+
+impl BrowserCookies {
+    pub const ALL: [BrowserCookies; 5] = [
+        BrowserCookies::None,
+        BrowserCookies::Chrome,
+        BrowserCookies::Edge,
+        BrowserCookies::Firefox,
+        BrowserCookies::Brave,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            BrowserCookies::None => "Off",
+            BrowserCookies::Chrome => "Chrome",
+            BrowserCookies::Edge => "Edge",
+            BrowserCookies::Firefox => "Firefox",
+            BrowserCookies::Brave => "Brave",
+        }
+    }
+
+    pub fn yt_dlp_arg(&self) -> Option<&'static str> {
+        match self {
+            BrowserCookies::None => None,
+            BrowserCookies::Chrome => Some("chrome"),
+            BrowserCookies::Edge => Some("edge"),
+            BrowserCookies::Firefox => Some("firefox"),
+            BrowserCookies::Brave => Some("brave"),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum MediaMode {
     Video,
@@ -264,6 +304,7 @@ pub struct DownloadJob {
     pub embed_thumbnail: bool,
     pub embed_metadata: bool,
     pub concurrent_fragments: u32,
+    pub cookies_browser: BrowserCookies,
     pub is_live: bool,
     pub progress: f32,
     pub speed: String,
@@ -338,6 +379,8 @@ pub struct AppSettings {
     pub embed_metadata: bool,
     #[serde(default = "default_concurrent_fragments")]
     pub concurrent_fragments: u32,
+    #[serde(default)]
+    pub cookies_browser: BrowserCookies,
 }
 
 impl Default for AppSettings {
@@ -350,6 +393,7 @@ impl Default for AppSettings {
             embed_thumbnail: true,
             embed_metadata: true,
             concurrent_fragments: default_concurrent_fragments(),
+            cookies_browser: BrowserCookies::None,
         }
     }
 }
