@@ -886,6 +886,43 @@ fn render_vod_trimmer_card(
                                         this.reset_trim_full(window, cx);
                                     })),
                             ),
+                    )
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_3()
+                            .pt_2()
+                            .border_t_1()
+                            .border_color(Palette::border_subtle())
+                            .child(
+                                v_flex()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .gap_0p5()
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .text_color(Palette::fg_primary())
+                                            .child("Frame-Accurate Cut (Re-encode)"),
+                                    )
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .text_color(Palette::fg_muted())
+                                            .child("Off = instant lossless stream copy · On = exact frame re-encode (slower)"),
+                                    ),
+                            )
+                            .child(
+                                Switch::new("trim-exact-cut-switch")
+                                    .small()
+                                    .checked(app.trim_exact_cut)
+                                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                        this.trim_exact_cut = *checked;
+                                        cx.notify();
+                                    })),
+                            ),
                     ),
             )
         })
