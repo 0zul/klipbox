@@ -1,7 +1,7 @@
 use crate::binaries::BinaryToolchain;
 use crate::logger;
 use crate::model::{
-    self, BrowserCookies, DownloadJob, LiveStatus, MediaInfo, MediaMode, Platform,
+    self, BrowserCookies, DownloadJob, LiveStatus, MediaInfo, MediaMode, Platform, VerticalExport,
     VideoFormatOption,
 };
 use crate::runtime;
@@ -76,6 +76,44 @@ pub fn kill_all_active_processes() {
             kill_process_tree(pid);
         }
     }
+}
+
+/// Sweeps abandoned staging folders and stray temp files inside `%APPDATA%\klipbox\cache\tmp`
+/// on startup, preserving any folder belonging to a persisted Paused/Active queue job.
+pub fn sweep_orphan_staging_dirs(protected_names: &HashSet<OsString>) -> usize {
+    sweep_orphan_staging_dirs_in(&runtime::temp_dir(), protected_names)
+}
+
+fn sweep_orphan_staging_dirs_in(tmp_root: &Path, protected_names: &HashSet<OsString>) -> usize {
+    let Ok(entries) = std::fs::read_dir(tmp_root) else {
+        return 0;
+    };
+    let mut removed = 0usize;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        if protected_names.contains(&name) {
+            continue;
+        }
+        let path = entry.path();
+        let ok = if path.is_dir() {
+            std::fs::remove_dir_all(&path).is_ok()
+        } else {
+            std::fs::remove_file(&path).is_ok()
+        };
+        if ok {
+            removed += 1;
+        }
+    }
+    if removed > 0 {
+        logger::info(
+            "Startup",
+            format!(
+                "Swept {removed} orphan temp item(s) from {}",
+                tmp_root.display()
+            ),
+        );
+    }
+    removed
 }
 
 /// Removes a job's isolated 32-char staging directory (`%APPDATA%\klipbox\cache\tmp\<id>`)
@@ -940,6 +978,44 @@ pub async fn run_download<F>(
 
     match status {
         Ok(s) if s.success() => {
+            // Optional 9:16 vertical export for Shorts / Reels / TikTok
+            if job.mode == MediaMode::Video
+                && job.vertical_export.is_enabled()
+                && let Some(ref src_file) = final_output_path
+                && src_file.is_file()
+            {
+                on_event(DownloadEvent::PostProcessing);
+                match convert_to_vertical_9x16(
+                    src_file,
+                    &job.output_dir,
+                    &job.staging_dir,
+                    job.vertical_export,
+                    &toolchain,
+                    &mut control_rx,
+                    &log_src,
+                )
+                .await
+                {
+                    Ok(Some(vertical_path)) => {
+                        // Remove intermediate horizontal download so only the 9:16 export remains
+                        let _ = try_remove_file(src_file);
+                        final_output_path = Some(vertical_path);
+                    }
+                    Ok(None) => {
+                        cleanup_staging_dir(&job.staging_dir, &log_src);
+                        on_event(DownloadEvent::Cancelled);
+                        return;
+                    }
+                    Err(err) => {
+                        cleanup_staging_dir(&job.staging_dir, &log_src);
+                        let msg = format!("9:16 vertical export failed: {err}");
+                        logger::error(&log_src, &msg);
+                        on_event(DownloadEvent::Failed(msg));
+                        return;
+                    }
+                }
+            }
+
             // Clean up the job's temporary staging folder now that the final file is in output_dir
             cleanup_staging_dir(&job.staging_dir, &log_src);
             logger::info(
@@ -1339,6 +1415,31 @@ mod tests {
         cleanup_staging_dir(&tmp, "Test");
         assert!(!tmp.exists());
     }
+
+    #[test]
+    fn orphan_sweeper_keeps_protected_paused_jobs() {
+        let root = std::env::temp_dir().join(format!(
+            "klipbox_orphan_sweep_test_{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let keep = root.join("11111111111111111111111111111111");
+        let orphan = root.join("22222222222222222222222222222222");
+        let stray_file = root.join("tmp12345.tmp");
+        std::fs::create_dir_all(&keep).unwrap();
+        std::fs::create_dir_all(&orphan).unwrap();
+        std::fs::write(&stray_file, b"stray").unwrap();
+
+        let mut protected = HashSet::new();
+        protected.insert(OsString::from("11111111111111111111111111111111"));
+
+        let removed = sweep_orphan_staging_dirs_in(&root, &protected);
+        assert_eq!(removed, 2);
+        assert!(keep.exists(), "protected paused job staging dir must remain");
+        assert!(!orphan.exists(), "orphan staging dir must be swept");
+        assert!(!stray_file.exists(), "stray temp file must be swept");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }
 
 fn extract_destination_path(line: &str) -> Option<PathBuf> {
@@ -1363,6 +1464,126 @@ fn extract_destination_path(line: &str) -> Option<PathBuf> {
         }
     }
     None
+}
+
+/// Converts a downloaded horizontal video into a 1080×1920 `9:16` vertical MP4
+/// (for YouTube Shorts, Instagram Reels, and TikTok) inside `staging_dir`, then
+/// moves the finished `[9x16].mp4` into `output_dir`.
+/// Returns `Ok(None)` if cancelled mid-conversion.
+async fn convert_to_vertical_9x16(
+    input_path: &Path,
+    output_dir: &Path,
+    staging_dir: &Path,
+    mode: VerticalExport,
+    toolchain: &BinaryToolchain,
+    control_rx: &mut watch::Receiver<ControlSignal>,
+    log_src: &str,
+) -> Result<Option<PathBuf>> {
+    let ffmpeg = toolchain
+        .ffmpeg
+        .path()
+        .cloned()
+        .ok_or_else(|| anyhow!("ffmpeg is required for 9:16 vertical export"))?;
+
+    let stem = input_path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip");
+    let out_filename = format!("{stem} [9x16].mp4");
+    let staged_out = staging_dir.join(&out_filename);
+    let final_out = output_dir.join(&out_filename);
+
+    logger::info(
+        log_src,
+        format!(
+            "Exporting 9:16 vertical video ({}) -> {}",
+            mode.label(),
+            final_out.display()
+        ),
+    );
+
+    let mut cmd = build_cmd_in_dir(&ffmpeg, staging_dir);
+    cmd.arg("-y").arg("-i").arg(input_path);
+
+    match mode {
+        VerticalExport::CenterCrop => {
+            cmd.args([
+                "-vf",
+                "crop=min(iw\\,ih*9/16):ih,scale=1080:1920:flags=lanczos",
+            ]);
+        }
+        VerticalExport::BlurFit => {
+            cmd.args([
+                "-filter_complex",
+                "split[bg][fg];[bg]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=24:6[bg];[fg]scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2",
+            ]);
+        }
+        VerticalExport::Off => return Ok(Some(input_path.to_path_buf())),
+    }
+
+    cmd.args([
+        "-c:v",
+        "libx264",
+        "-preset",
+        "fast",
+        "-crf",
+        "20",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "192k",
+        "-movflags",
+        "+faststart",
+    ])
+    .arg(&staged_out)
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped());
+
+    let mut child = cmd.spawn().context("launch ffmpeg for 9:16 export")?;
+    let child_pid = child.id();
+    if let Some(pid) = child_pid {
+        register_pid(pid);
+    }
+
+    let mut cancelled = false;
+    let status = tokio::select! {
+        _ = control_rx.changed() => {
+            let sig = *control_rx.borrow();
+            if sig != ControlSignal::Running {
+                cancelled = true;
+                if let Some(pid) = child_pid {
+                    kill_process_tree(pid);
+                }
+                let _ = child.kill().await;
+            }
+            child.wait().await
+        }
+        res = child.wait() => res
+    };
+
+    if let Some(pid) = child_pid {
+        unregister_pid(pid);
+    }
+
+    if cancelled {
+        return Ok(None);
+    }
+
+    let exit = status.context("wait for ffmpeg 9:16 export")?;
+    if !exit.success() {
+        return Err(anyhow!("ffmpeg exited with status {exit}"));
+    }
+
+    // Move finished vertical MP4 from staging_dir into output_dir (copy+remove fallback across drives)
+    if std::fs::rename(&staged_out, &final_out).is_err() {
+        std::fs::copy(&staged_out, &final_out)
+            .context("move 9:16 vertical clip into output directory")?;
+        let _ = std::fs::remove_file(&staged_out);
+    }
+
+    Ok(Some(final_out))
 }
 
 /// Reads a single line terminated by either `\n` OR `\r`.
