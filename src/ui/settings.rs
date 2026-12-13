@@ -775,13 +775,13 @@ fn render_updates_card(
                                 .text_sm()
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(Palette::fg_primary())
-                                .child("Auto-Update Engine (yt-dlp) on Startup"),
+                                .child("Auto-Update Engine Binaries on Startup"),
                         )
                         .child(
                             div()
                                 .text_xs()
                                 .text_color(Palette::fg_muted())
-                                .child("Keep Klipbox-managed yt-dlp current so YouTube, Twitch & Kick never break"),
+                                .child("Keep Klipbox-managed yt-dlp, ffmpeg & aria2c current automatically"),
                         ),
                 )
                 .child(
