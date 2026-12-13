@@ -50,6 +50,23 @@ impl BinaryState {
             _ => None,
         }
     }
+
+    pub fn version(&self) -> Option<&str> {
+        match self {
+            BinaryState::Ready { version, .. } => Some(version.as_str()),
+            _ => None,
+        }
+    }
+
+    pub fn is_managed(&self) -> bool {
+        matches!(
+            self,
+            BinaryState::Ready {
+                source: BinarySource::Managed,
+                ..
+            }
+        )
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -300,6 +317,27 @@ pub async fn detect_toolchain() -> BinaryToolchain {
         ffmpeg,
         aria2c,
     }
+}
+
+/// Queries GitHub Releases for the latest official `yt-dlp` tag (e.g. `2026.12.12`).
+pub async fn fetch_latest_yt_dlp_version() -> Result<String> {
+    let client = reqwest::Client::builder()
+        .user_agent(format!("Klipbox/{}", env!("CARGO_PKG_VERSION")))
+        .build()?;
+    let bytes = client
+        .get("https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest")
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let tag = json["tag_name"]
+        .as_str()
+        .ok_or_else(|| anyhow!("Missing tag_name in yt-dlp release response"))?
+        .trim()
+        .to_string();
+    Ok(tag)
 }
 
 /// Download the latest official `yt-dlp` release into Klipbox AppData `bin/`.
