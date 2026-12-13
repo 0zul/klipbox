@@ -27,8 +27,9 @@ fn main() {
     logger::info(
         "App",
         format!(
-            "Starting Klipbox v{} (log file: {})",
+            "Starting Klipbox v{} ({}) (log file: {})",
             env!("CARGO_PKG_VERSION"),
+            env!("KLIPBOX_GIT_HASH"),
             logger::log_file_path().display()
         ),
     );
