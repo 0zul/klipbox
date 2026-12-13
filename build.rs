@@ -1,4 +1,22 @@
 fn main() {
+    // Capture short Git commit ID for UI display, logs, and crash dumps
+    println!("cargo:rerun-if-changed=.git/HEAD");
+    if let Ok(head) = std::fs::read_to_string(".git/HEAD")
+        && let Some(ref_path) = head.trim().strip_prefix("ref: ")
+    {
+        println!("cargo:rerun-if-changed=.git/{ref_path}");
+    }
+    let git_hash = std::process::Command::new("git")
+        .args(["rev-parse", "--short", "HEAD"])
+        .output()
+        .ok()
+        .filter(|o| o.status.success())
+        .and_then(|o| String::from_utf8(o.stdout).ok())
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .unwrap_or_else(|| "dev".to_string());
+    println!("cargo:rustc-env=KLIPBOX_GIT_HASH={git_hash}");
+
     #[cfg(target_os = "windows")]
     {
         println!("cargo:rerun-if-changed=assets/icon.ico");
