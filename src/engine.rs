@@ -655,7 +655,16 @@ pub async fn run_download<F>(
         return;
     }
 
-    let concurrency = job.concurrent_fragments.clamp(1, 32);
+    let is_post_live = job.live_status == LiveStatus::PostLive;
+    let is_youtube_post_live = job.platform == Platform::YouTube && is_post_live;
+    let requested_concurrency = job.concurrent_fragments.clamp(1, 32);
+    // YouTube post_live manifestless DASH streams reject aggressive 16-way fragment bursts
+    // with HTTP 401 Unauthorized and race on .part-Frag* files. Cap to 4x for stability.
+    let concurrency = if is_youtube_post_live {
+        requested_concurrency.min(4)
+    } else {
+        requested_concurrency
+    };
     let is_trimmed = job
         .trim
         .is_some_and(|t| t.enabled && t.end_secs > t.start_secs);
@@ -675,6 +684,8 @@ pub async fn run_download<F>(
         "10".into(),
         "--fragment-retries".into(),
         "10".into(),
+        "--retry-sleep".into(),
+        "fragment:exp=1:10".into(),
         "--progress-template".into(),
         "download:KLIPBOX|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress._total_bytes_estimate_str)s|%(progress._downloaded_bytes_str)s|%(progress.fragment_index)s|%(progress.fragment_count)s".into(),
         "--print".into(),
@@ -689,10 +700,14 @@ pub async fn run_download<F>(
         args.push("m3u8:native".into());
     }
 
-    // For untrimmed, non-live YouTube videos: use aria2c (16 parallel range connections)
-    // when installed, otherwise fall back to 10M HTTP chunks to avoid single-stream throttling.
-    let use_aria2c =
-        job.platform == Platform::YouTube && !job.is_live && !is_trimmed && toolchain.aria2c.is_ready();
+    // For untrimmed, fully-processed YouTube VODs (not live and not post_live manifestless):
+    // use aria2c (16 parallel range connections) when installed, otherwise fall back to 10M HTTP
+    // chunks to avoid single-stream throttling.
+    let use_aria2c = job.platform == Platform::YouTube
+        && !job.is_live
+        && !is_post_live
+        && !is_trimmed
+        && toolchain.aria2c.is_ready();
     if use_aria2c {
         args.push("--downloader".into());
         args.push("http,https:aria2c".into());
@@ -701,9 +716,18 @@ pub async fn run_download<F>(
             "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --summary-interval=1 --console-log-level=warn"
                 .into(),
         );
-    } else if job.platform == Platform::YouTube && !job.is_live && !is_trimmed {
+    } else if job.platform == Platform::YouTube && !job.is_live && !is_post_live && !is_trimmed {
         args.push("--http-chunk-size".into());
         args.push("10M".into());
+    }
+
+    if is_youtube_post_live {
+        logger::info(
+            &log_src,
+            format!(
+                "YouTube Post-Live stream detected; using safe {concurrency}x fragment concurrency (aria2c disabled) with exponential retry backoff"
+            ),
+        );
     }
 
     // Reuse persistent HTTP/TLS connections in ffmpeg for trimmed/live HLS clips
@@ -1027,6 +1051,9 @@ pub async fn run_download<F>(
             });
         }
         Ok(s) => {
+            let saw_http_401 = recent_errors
+                .iter()
+                .any(|l| l.contains("HTTP Error 401") || l.contains("401: Unauthorized"));
             let raw_msg = recent_errors
                 .into_iter()
                 .rev()
@@ -1037,6 +1064,12 @@ pub async fn run_download<F>(
                 || raw_msg.contains("not a bot")
             {
                 "YouTube requires sign-in cookies — select your browser in Settings → Browser Cookies."
+                    .to_string()
+            } else if saw_http_401 && is_youtube_post_live {
+                "YouTube rejected Post-Live stream fragments (HTTP 401). Click Retry to resume from saved fragments, enable Browser Cookies in Settings, or wait until YouTube finishes processing."
+                    .to_string()
+            } else if saw_http_401 {
+                "Server rejected a fragment request (HTTP 401 Unauthorized). Click Retry to resume, or enable Browser Cookies in Settings."
                     .to_string()
             } else {
                 raw_msg
