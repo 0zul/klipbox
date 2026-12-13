@@ -6,7 +6,8 @@
 
 **A native, GPU-accelerated YouTube Video/Audio, Twitch VOD, and Kick VOD downloader & clipper built with Rust and GPUI.**
 
-[![Version](https://img.shields.io/badge/version-0.14.0-FF6B35?style=for-the-badge)](Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.18.2-FF6B35?style=for-the-badge)](Cargo.toml)
+[![License](https://img.shields.io/badge/License-MIT-22C55E?style=for-the-badge)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![GPUI](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit-1A1E28?style=for-the-badge&labelColor=0E1015)](https://github.com/longbridge/gpui-kit)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=for-the-badge)](#installation)
@@ -169,3 +170,12 @@ All Klipbox data lives cleanly under a single folder on Windows:
 | `%APPDATA%\klipbox\cache\` | Cached media thumbnails & temporary subprocess working directory |
 | `%APPDATA%\klipbox\settings.json` | Saved output folder, concurrency, metadata & cookie preferences |
 | `%APPDATA%\klipbox\history.json` | Completed download history |
+| `%APPDATA%\klipbox\queue.json` | Persisted download queue across restarts |
+
+---
+
+## License
+
+Klipbox is licensed under the **[MIT License](LICENSE)** — Copyright © 2026 **0zul**.
+
+Third-party CLI engines (`yt-dlp`, `ffmpeg`, `aria2c`) are downloaded separately at runtime and remain subject to their respective licenses.
