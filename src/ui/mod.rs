@@ -8,7 +8,7 @@ use crate::engine::{self, ControlSignal, DownloadEvent};
 use crate::logger;
 use crate::model::{
     self, AppSettings, AudioFormat, DownloadJob, DownloadStatus, HistoryEntry, MediaInfo,
-    MediaMode, Platform, TrimRange, VideoContainer,
+    MediaMode, Platform, TrimRange, VerticalExport, VideoContainer,
 };
 use crate::runtime;
 use crate::theme::{Palette, STUDIO_FONT, platform_border, platform_tint};
@@ -19,7 +19,8 @@ use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::component::{Icon, Sizable as _, TitleBar, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::ffi::OsString;
 use std::path::PathBuf;
 use tokio::sync::watch;
 use uuid::Uuid;
@@ -77,6 +78,7 @@ pub struct KlipboxApp {
     pub media_mode: MediaMode,
     pub video_container: VideoContainer,
     pub audio_format: AudioFormat,
+    pub vertical_export: VerticalExport,
     pub selected_format_idx: usize,
 
     // VOD Trimmer state
@@ -103,6 +105,23 @@ impl KlipboxApp {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let settings = AppSettings::load();
         let history = model::load_history();
+        let jobs = model::load_queue();
+
+        // Protect staging folders of any persisted paused/active jobs, then sweep orphan temp dirs
+        let protected_staging: HashSet<OsString> = jobs
+            .iter()
+            .filter(|j| j.status.is_active())
+            .filter_map(|j| j.staging_dir.file_name().map(|n| n.to_os_string()))
+            .collect();
+        if !jobs.is_empty() {
+            logger::info(
+                "Queue",
+                format!("Restored {} persisted job(s) from queue.json", jobs.len()),
+            );
+        }
+        runtime::rt().spawn_blocking(move || {
+            engine::sweep_orphan_staging_dirs(&protected_staging);
+        });
 
         let url_input = cx.new(|cx| {
             InputState::new(window, cx)
@@ -165,6 +184,7 @@ impl KlipboxApp {
             media_mode: settings.default_mode,
             video_container: settings.default_video_container,
             audio_format: settings.default_audio_format,
+            vertical_export: VerticalExport::Off,
             settings,
             toolchain: BinaryToolchain::default(),
             url_input,
@@ -178,7 +198,7 @@ impl KlipboxApp {
             trim_start_input,
             trim_end_input,
             download_dir_input,
-            jobs: Vec::new(),
+            jobs,
             control_senders: HashMap::new(),
             history,
             status_banner: None,
@@ -557,6 +577,11 @@ impl KlipboxApp {
             embed_metadata: self.settings.embed_metadata,
             concurrent_fragments: self.settings.concurrent_fragments,
             cookies_browser: self.settings.cookies_browser,
+            vertical_export: if self.media_mode == MediaMode::Video {
+                self.vertical_export
+            } else {
+                VerticalExport::Off
+            },
             is_live: info.is_live,
             progress: 0.0,
             speed: "—".into(),
@@ -571,6 +596,7 @@ impl KlipboxApp {
             format!("Added job {} — {}", &job_id.to_string()[..8], job.title),
         );
         self.jobs.insert(0, job);
+        model::save_queue(&self.jobs);
         self.active_tab = NavTab::Queue;
         self.start_job(job_id, cx);
         cx.notify();
@@ -639,6 +665,7 @@ impl KlipboxApp {
                                 job.speed = "Paused".into();
                                 job.eta = "—".into();
                                 this.control_senders.remove(&job_id);
+                                model::save_queue(&this.jobs);
                             }
                             DownloadEvent::Completed { output_path } => {
                                 job.status = DownloadStatus::Completed;
@@ -650,18 +677,21 @@ impl KlipboxApp {
                                 this.history.insert(0, entry);
                                 model::save_history(&this.history);
                                 this.control_senders.remove(&job_id);
+                                model::save_queue(&this.jobs);
                             }
                             DownloadEvent::Failed(msg) => {
                                 job.status = DownloadStatus::Failed(msg);
                                 job.speed = "—".into();
                                 job.eta = "—".into();
                                 this.control_senders.remove(&job_id);
+                                model::save_queue(&this.jobs);
                             }
                             DownloadEvent::Cancelled => {
                                 job.status = DownloadStatus::Cancelled;
                                 job.speed = "—".into();
                                 job.eta = "—".into();
                                 this.control_senders.remove(&job_id);
+                                model::save_queue(&this.jobs);
                             }
                         }
                     }
@@ -681,6 +711,7 @@ impl KlipboxApp {
             job.speed = "Paused".into();
             job.eta = "—".into();
         }
+        model::save_queue(&self.jobs);
         cx.notify();
     }
 
@@ -730,11 +761,13 @@ impl KlipboxApp {
             self.cancel_job(job_id, cx);
         }
         self.jobs.retain(|j| j.id != job_id);
+        model::save_queue(&self.jobs);
         cx.notify();
     }
 
     pub fn clear_finished_jobs(&mut self, cx: &mut Context<Self>) {
         self.jobs.retain(|j| j.status.is_active());
+        model::save_queue(&self.jobs);
         cx.notify();
     }
 
