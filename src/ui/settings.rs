@@ -5,12 +5,13 @@ use crate::model::BrowserCookies;
 use crate::runtime;
 use crate::theme::Palette;
 use crate::ui::{KlipboxApp, LayoutTier};
+use crate::updater::{self, AppUpdateState};
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::Input;
 use gpui_kit::component::progress::Progress;
 use gpui_kit::component::switch::Switch;
-use gpui_kit::component::{Sizable as _, h_flex, v_flex};
+use gpui_kit::component::{Disableable as _, Sizable as _, h_flex, v_flex};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -287,6 +288,8 @@ pub fn render_settings(
                 ),
         );
 
+    let updates_card = render_updates_card(app, cx);
+
     let logs_card = v_flex()
         .gap_3()
         .p_4()
@@ -403,13 +406,27 @@ pub fn render_settings(
                         ),
                 )
                 .child(
-                    Button::new("settings-rescan-bins")
-                        .small()
-                        .icon(IconName::RefreshCw)
-                        .label("Re-scan")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.rescan_toolchain(cx);
-                        })),
+                    h_flex()
+                        .gap_1p5()
+                        .child(
+                            Button::new("settings-update-engine")
+                                .small()
+                                .loading(app.engine_update_checking)
+                                .icon(IconName::Download)
+                                .label("Check Updates")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.check_and_update_engine(false, cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("settings-rescan-bins")
+                                .small()
+                                .icon(IconName::RefreshCw)
+                                .label("Re-scan")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.rescan_toolchain(cx);
+                                })),
+                        ),
                 ),
         )
         .child(render_binary_row(
@@ -510,16 +527,273 @@ pub fn render_settings(
                         .child(output_card)
                         .child(logs_card),
                 )
-                .child(v_flex().flex_1().min_w_0().child(binaries_card)),
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_5()
+                        .child(binaries_card)
+                        .child(updates_card),
+                ),
         );
     } else {
         root = root
             .child(output_card)
             .child(binaries_card)
+            .child(updates_card)
             .child(logs_card);
     }
 
     root
+}
+
+fn render_updates_card(
+    app: &KlipboxApp,
+    cx: &mut Context<KlipboxApp>,
+) -> impl IntoElement + use<> {
+    let is_checking = matches!(app.app_update, AppUpdateState::Checking);
+    let is_downloading = matches!(app.app_update, AppUpdateState::Downloading { .. });
+
+    v_flex()
+        .gap_3()
+        .p_4()
+        .rounded(px(12.))
+        .bg(Palette::bg_surface())
+        .border_1()
+        .border_color(Palette::border())
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::fg_primary())
+                                .child("App & Engine Updates"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child(format!(
+                                    "Current build: v{} ({}) · GitHub Releases ({})",
+                                    env!("CARGO_PKG_VERSION"),
+                                    env!("KLIPBOX_GIT_HASH"),
+                                    updater::DEFAULT_GITHUB_REPO
+                                )),
+                        ),
+                )
+                .child(
+                    Button::new("settings-check-app-update")
+                        .small()
+                        .loading(is_checking)
+                        .disabled(is_downloading)
+                        .icon(IconName::RefreshCw)
+                        .label("Check for Updates")
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.check_for_app_update(false, cx);
+                        })),
+                ),
+        )
+        .child(match &app.app_update {
+            AppUpdateState::UpToDate => div()
+                .px_3()
+                .py_2()
+                .rounded(px(8.))
+                .bg(Palette::success().alpha(0.12))
+                .border_1()
+                .border_color(Palette::success().alpha(0.32))
+                .text_xs()
+                .text_color(Palette::success())
+                .child("Klipbox is up to date.")
+                .into_any_element(),
+            AppUpdateState::Available(info) => {
+                let release_url = info.html_url.clone();
+                let has_asset = info.asset_url.is_some();
+                v_flex()
+                    .gap_2()
+                    .p_3()
+                    .rounded(px(9.))
+                    .bg(Palette::accent().alpha(0.10))
+                    .border_1()
+                    .border_color(Palette::accent().alpha(0.35))
+                    .child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_sm()
+                                    .font_weight(FontWeight::BOLD)
+                                    .text_color(Palette::accent())
+                                    .child(format!("Klipbox v{} is available!", info.version)),
+                            )
+                            .child(
+                                h_flex()
+                                    .gap_1p5()
+                                    .child(
+                                        Button::new("settings-open-release-url")
+                                            .ghost()
+                                            .xsmall()
+                                            .icon(IconName::ExternalLink)
+                                            .label("Release Page")
+                                            .on_click(move |_, _, _| {
+                                                updater::open_url(&release_url);
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new("settings-install-app-update")
+                                            .primary()
+                                            .xsmall()
+                                            .icon(IconName::Download)
+                                            .label(if has_asset {
+                                                "Download & Install"
+                                            } else {
+                                                "Open Release"
+                                            })
+                                            .on_click(cx.listener(|this, _, _, cx| {
+                                                this.download_and_install_app_update(cx);
+                                            })),
+                                    ),
+                            ),
+                    )
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(Palette::fg_secondary())
+                            .child(info.notes.clone()),
+                    )
+                    .into_any_element()
+            }
+            AppUpdateState::Downloading {
+                version,
+                stage,
+                progress,
+            } => v_flex()
+                .gap_1p5()
+                .p_3()
+                .rounded(px(9.))
+                .bg(Palette::bg_elevated())
+                .border_1()
+                .border_color(Palette::border_subtle())
+                .child(
+                    h_flex()
+                        .justify_between()
+                        .text_xs()
+                        .child(
+                            div()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::fg_primary())
+                                .child(format!("Updating to v{version} — {stage}")),
+                        )
+                        .child(
+                            div()
+                                .text_color(Palette::accent())
+                                .child(format!("{progress:.0}%")),
+                        ),
+                )
+                .child(
+                    Progress::new("app-update-progress")
+                        .small()
+                        .value(*progress)
+                        .color(Palette::accent()),
+                )
+                .into_any_element(),
+            AppUpdateState::Error(err) => div()
+                .px_3()
+                .py_2()
+                .rounded(px(8.))
+                .bg(Palette::danger().alpha(0.12))
+                .border_1()
+                .border_color(Palette::danger().alpha(0.32))
+                .text_xs()
+                .text_color(Palette::danger())
+                .child(format!("Update check error: {err}"))
+                .into_any_element(),
+            AppUpdateState::Idle | AppUpdateState::Checking => div().into_any_element(),
+        })
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .pt_2()
+                .border_t_1()
+                .border_color(Palette::border_subtle())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Palette::fg_primary())
+                                .child("Auto-Check App Updates on Startup"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child("Check GitHub Releases automatically when Klipbox opens"),
+                        ),
+                )
+                .child(
+                    Switch::new("switch-auto-app-update")
+                        .checked(app.settings.auto_check_app_updates)
+                        .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                            this.settings.auto_check_app_updates = *checked;
+                            this.settings.save();
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .pt_2()
+                .border_t_1()
+                .border_color(Palette::border_subtle())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Palette::fg_primary())
+                                .child("Auto-Update Engine (yt-dlp) on Startup"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child("Keep Klipbox-managed yt-dlp current so YouTube, Twitch & Kick never break"),
+                        ),
+                )
+                .child(
+                    Switch::new("switch-auto-engine-update")
+                        .checked(app.settings.auto_update_engine)
+                        .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                            this.settings.auto_update_engine = *checked;
+                            this.settings.save();
+                            cx.notify();
+                        })),
+                ),
+        )
 }
 
 fn render_binary_row(
