@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod binaries;
+mod crash;
 mod engine;
 mod logger;
 mod model;
@@ -13,6 +14,7 @@ use gpui_kit::*;
 
 fn main() {
     tracing_subscriber::fmt().init();
+    crash::install();
     logger::info(
         "App",
         format!(
