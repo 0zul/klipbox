@@ -804,11 +804,23 @@ impl KlipboxApp {
         }
         #[cfg(target_os = "macos")]
         {
-            let _ = std::process::Command::new("open").arg(path).spawn();
+            if path.is_file() {
+                let _ = std::process::Command::new("open")
+                    .arg("-R")
+                    .arg(path)
+                    .spawn();
+            } else {
+                let _ = std::process::Command::new("open").arg(path).spawn();
+            }
         }
         #[cfg(target_os = "linux")]
         {
-            let _ = std::process::Command::new("xdg-open").arg(path).spawn();
+            let target = if path.is_file() {
+                path.parent().unwrap_or(path)
+            } else {
+                path.as_path()
+            };
+            let _ = std::process::Command::new("xdg-open").arg(target).spawn();
         }
     }
 
