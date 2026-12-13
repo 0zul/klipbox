@@ -12,6 +12,7 @@ use crate::model::{
 };
 use crate::runtime;
 use crate::theme::{Palette, STUDIO_FONT, platform_border, platform_tint};
+use crate::updater::{self, AppUpdateState};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
@@ -95,7 +96,9 @@ pub struct KlipboxApp {
     pub control_senders: HashMap<Uuid, watch::Sender<ControlSignal>>,
     pub history: Vec<HistoryEntry>,
 
-    // Transient status toast
+    // Updates & transient status banner
+    pub app_update: AppUpdateState,
+    pub engine_update_checking: bool,
     pub status_banner: Option<(String, bool)>,
 
     _subscriptions: Vec<Subscription>,
@@ -201,11 +204,15 @@ impl KlipboxApp {
             jobs,
             control_senders: HashMap::new(),
             history,
+            app_update: AppUpdateState::Idle,
+            engine_update_checking: false,
             status_banner: None,
             _subscriptions: subscriptions,
         };
 
-        // Kick off toolchain detection at startup
+        // Kick off toolchain detection at startup, followed by optional auto-updates
+        let auto_engine = app.settings.auto_update_engine;
+        let auto_app = app.settings.auto_check_app_updates;
         cx.spawn(async move |this, cx| {
             let tc = runtime::rt()
                 .spawn(binaries::detect_toolchain())
@@ -214,6 +221,12 @@ impl KlipboxApp {
             let _ = this.update(cx, |this, cx| {
                 this.toolchain = tc;
                 cx.notify();
+                if auto_engine {
+                    this.check_and_update_engine(true, cx);
+                }
+                if auto_app {
+                    this.check_for_app_update(true, cx);
+                }
             });
         })
         .detach();
@@ -234,6 +247,190 @@ impl KlipboxApp {
                 this.status_banner = Some(("Engine scan complete.".into(), false));
                 cx.notify();
             });
+        })
+        .detach();
+    }
+
+    /// Checks latest `yt-dlp` release and auto-updates managed `yt-dlp` when newer.
+    /// When `silent` is true (startup), avoids noisy banners if already up to date or offline.
+    pub fn check_and_update_engine(&mut self, silent: bool, cx: &mut Context<Self>) {
+        if self.engine_update_checking {
+            return;
+        }
+        self.engine_update_checking = true;
+        let current_ver = self.toolchain.yt_dlp.version().map(|s| s.to_string());
+        let is_managed = self.toolchain.yt_dlp.is_managed();
+        let is_missing = matches!(self.toolchain.yt_dlp, BinaryState::Missing);
+        cx.notify();
+
+        cx.spawn(async move |this, cx| {
+            let latest_res = runtime::rt()
+                .spawn(binaries::fetch_latest_yt_dlp_version())
+                .await;
+
+            let _ = this.update(cx, |this, cx| {
+                this.engine_update_checking = false;
+                match latest_res {
+                    Ok(Ok(latest)) => {
+                        let needs_update = match &current_ver {
+                            Some(cur) => updater::is_semver_newer(&latest, cur),
+                            None => is_missing,
+                        };
+                        if needs_update && (is_managed || is_missing || !silent) {
+                            logger::info(
+                                "Binaries",
+                                format!(
+                                    "Newer yt-dlp v{latest} available (current: {:?}); updating managed binary...",
+                                    current_ver
+                                ),
+                            );
+                            this.install_yt_dlp(cx);
+                        } else if needs_update && !is_managed {
+                            logger::info(
+                                "Binaries",
+                                format!(
+                                    "Newer yt-dlp v{latest} available (System PATH is {:?}).",
+                                    current_ver
+                                ),
+                            );
+                        } else if !silent {
+                            this.status_banner = Some((
+                                format!("Engine binaries are up to date (yt-dlp v{latest})."),
+                                false,
+                            ));
+                        }
+                    }
+                    Ok(Err(err)) => {
+                        logger::warn("Binaries", format!("Engine update check skipped: {err}"));
+                        if !silent {
+                            this.status_banner =
+                                Some((format!("Could not check engine updates: {err}"), true));
+                        }
+                    }
+                    Err(err) => {
+                        logger::warn("Binaries", format!("Engine update task error: {err}"));
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn check_for_app_update(&mut self, silent: bool, cx: &mut Context<Self>) {
+        if matches!(
+            self.app_update,
+            AppUpdateState::Checking | AppUpdateState::Downloading { .. }
+        ) {
+            return;
+        }
+        if !silent {
+            self.app_update = AppUpdateState::Checking;
+            cx.notify();
+        }
+
+        cx.spawn(async move |this, cx| {
+            let res = runtime::rt()
+                .spawn(updater::check_app_update(updater::DEFAULT_GITHUB_REPO))
+                .await;
+            let _ = this.update(cx, |this, cx| {
+                match res {
+                    Ok(Ok(Some(info))) => {
+                        this.app_update = AppUpdateState::Available(info);
+                    }
+                    Ok(Ok(None)) => {
+                        this.app_update = if silent {
+                            AppUpdateState::Idle
+                        } else {
+                            AppUpdateState::UpToDate
+                        };
+                    }
+                    Ok(Err(err)) => {
+                        logger::warn("Updater", format!("App update check failed: {err}"));
+                        if !silent {
+                            this.app_update = AppUpdateState::Error(err.to_string());
+                        }
+                    }
+                    Err(err) => {
+                        if !silent {
+                            this.app_update = AppUpdateState::Error(err.to_string());
+                        }
+                    }
+                }
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    pub fn download_and_install_app_update(&mut self, cx: &mut Context<Self>) {
+        let info = match &self.app_update {
+            AppUpdateState::Available(info) => info.clone(),
+            _ => return,
+        };
+        if info.asset_url.is_none() {
+            updater::open_url(&info.html_url);
+            return;
+        }
+
+        let version = info.version.clone();
+        self.app_update = AppUpdateState::Downloading {
+            version: version.clone(),
+            stage: "Starting update download...".into(),
+            progress: 2.0,
+        };
+        cx.notify();
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, f32)>();
+        let info_clone = info.clone();
+        let handle = runtime::rt().spawn(async move {
+            updater::download_app_update(&info_clone, move |stage, progress| {
+                let _ = tx.send((stage, progress));
+            })
+            .await
+        });
+
+        cx.spawn(async move |this, cx| {
+            while let Some((stage, progress)) = rx.recv().await {
+                let _ = this.update(cx, |this, cx| {
+                    this.app_update = AppUpdateState::Downloading {
+                        version: version.clone(),
+                        stage,
+                        progress,
+                    };
+                    cx.notify();
+                });
+            }
+            match handle.await {
+                Ok(Ok(path)) => {
+                    let launched_installer = updater::launch_downloaded_update(&path);
+                    let _ = this.update(cx, |this, cx| {
+                        if launched_installer {
+                            engine::kill_all_active_processes();
+                            cx.quit();
+                        } else {
+                            this.app_update = AppUpdateState::Available(info);
+                            this.status_banner = Some((
+                                format!("Update downloaded to {}", path.display()),
+                                false,
+                            ));
+                            cx.notify();
+                        }
+                    });
+                }
+                Ok(Err(err)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.app_update = AppUpdateState::Error(err.to_string());
+                        cx.notify();
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.app_update = AppUpdateState::Error(err.to_string());
+                        cx.notify();
+                    });
+                }
+            }
         })
         .detach();
     }
@@ -926,6 +1123,45 @@ impl KlipboxApp {
                     h_flex()
                         .items_center()
                         .gap_2()
+                        .when_some(
+                            match &self.app_update {
+                                AppUpdateState::Available(info) => Some(info.version.clone()),
+                                _ => None,
+                            },
+                            |el, ver| {
+                                el.child(
+                                    div()
+                                        .id("titlebar-update-pill")
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(|this, _, _, cx| {
+                                            this.active_tab = NavTab::Settings;
+                                            cx.notify();
+                                        }))
+                                        .flex()
+                                        .items_center()
+                                        .gap_1p5()
+                                        .px_2()
+                                        .py(px(2.))
+                                        .rounded(px(999.))
+                                        .bg(Palette::accent().alpha(0.18))
+                                        .border_1()
+                                        .border_color(Palette::accent().alpha(0.45))
+                                        .child(
+                                            div()
+                                                .size(px(6.))
+                                                .rounded_full()
+                                                .bg(Palette::accent()),
+                                        )
+                                        .child(
+                                            div()
+                                                .text_xs()
+                                                .font_weight(FontWeight::SEMIBOLD)
+                                                .text_color(Palette::accent())
+                                                .child(format!("Update v{ver}")),
+                                        ),
+                                )
+                            },
+                        )
                         .child(self.render_engine_pill("yt-dlp", yt_ready, cx))
                         .child(self.render_engine_pill("ffmpeg", ff_ready, cx)),
                 ),
