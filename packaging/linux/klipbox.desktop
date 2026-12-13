@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Klipbox
+GenericName=Media & VOD Studio
+Comment=YouTube Video/Audio, Twitch VOD, and Kick VOD downloader & clipper
+Exec=klipbox
+Icon=klipbox
+Terminal=false
+Categories=AudioVideo;Video;Network;
+StartupWMClass=klipbox
