@@ -117,6 +117,7 @@ fn aria2c_filename() -> &'static str {
 }
 
 fn make_command(program: &Path) -> tokio::process::Command {
+    #[cfg_attr(not(target_os = "windows"), allow(unused_mut))]
     let mut cmd = tokio::process::Command::new(program);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
