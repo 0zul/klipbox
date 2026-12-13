@@ -179,6 +179,8 @@ pub struct TrimRange {
     pub enabled: bool,
     pub start_secs: u64,
     pub end_secs: u64,
+    #[serde(default)]
+    pub exact_cut: bool,
 }
 
 impl TrimRange {
@@ -581,6 +583,7 @@ mod tests {
             enabled: true,
             start_secs: 90,
             end_secs: 300,
+            exact_cut: false,
         };
         assert_eq!(r.yt_dlp_section().as_deref(), Some("*00:01:30-00:05:00"));
         assert_eq!(r.clip_duration(), 210);
@@ -596,6 +599,7 @@ mod tests {
             enabled: true,
             start_secs: 0,
             end_secs: 600,
+            exact_cut: false,
         };
         assert_eq!(
             scale_bytes_for_trim(1_000_000_000, Some(3600), Some(trim)),
