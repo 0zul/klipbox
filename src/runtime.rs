@@ -55,6 +55,13 @@ pub fn job_temp_dir(job_id_32: &str) -> PathBuf {
     dir
 }
 
+/// Cache directory for downloaded Klipbox update installers.
+pub fn updates_dir() -> PathBuf {
+    let dir = app_data_dir().join("cache").join("updates");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 /// Default user downloads directory (`~/Downloads/Klipbox`).
 pub fn default_download_dir() -> PathBuf {
     let base = UserDirs::new()
