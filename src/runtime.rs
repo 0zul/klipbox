@@ -86,3 +86,7 @@ pub fn settings_path() -> PathBuf {
 pub fn history_path() -> PathBuf {
     app_data_dir().join("history.json")
 }
+
+pub fn queue_path() -> PathBuf {
+    app_data_dir().join("queue.json")
+}
