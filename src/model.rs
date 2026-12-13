@@ -299,6 +299,7 @@ pub struct DownloadJob {
     pub trim: Option<TrimRange>,
     pub duration_secs: Option<u64>,
     pub output_dir: PathBuf,
+    pub staging_dir: PathBuf,
     pub output_path: Option<PathBuf>,
     pub tracked_files: Vec<PathBuf>,
     pub embed_thumbnail: bool,
@@ -315,6 +316,11 @@ pub struct DownloadJob {
 }
 
 impl DownloadJob {
+    /// Returns the 32-character unique hex ID for this download job.
+    pub fn staging_id(id: Uuid) -> String {
+        id.simple().to_string()
+    }
+
     pub fn format_badge(&self) -> String {
         match self.mode {
             MediaMode::Video => format!("{} · {}", self.quality_label, self.video_container.label()),
