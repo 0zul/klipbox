@@ -570,9 +570,17 @@ pub fn load_queue() -> Vec<DownloadJob> {
 
 pub fn save_queue(jobs: &[DownloadJob]) {
     let path = runtime::queue_path();
-    if let Ok(json) = serde_json::to_string_pretty(jobs) {
-        let _ = std::fs::write(path, json);
+    let Ok(json) = serde_json::to_string_pretty(jobs) else {
+        return;
+    };
+    let tmp_path = path.with_extension("json.tmp");
+    if std::fs::write(&tmp_path, &json).is_ok() {
+        if std::fs::rename(&tmp_path, &path).is_ok() {
+            return;
+        }
+        let _ = std::fs::remove_file(&tmp_path);
     }
+    let _ = std::fs::write(path, json);
 }
 
 /// Format seconds as `HH:MM:SS` (always 3 segments for clean timestamp inputs).
