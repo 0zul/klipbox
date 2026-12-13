@@ -1,0 +1,357 @@
+use crate::logger;
+use crate::runtime;
+use anyhow::{Context, Result, anyhow};
+use futures_util::StreamExt;
+use std::path::{Path, PathBuf};
+use tokio::io::AsyncWriteExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum BinarySource {
+    Managed,
+    SystemPath,
+}
+
+impl BinarySource {
+    pub fn label(&self) -> &'static str {
+        match self {
+            BinarySource::Managed => "Klipbox Managed",
+            BinarySource::SystemPath => "System PATH",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub enum BinaryState {
+    Checking,
+    Ready {
+        path: PathBuf,
+        version: String,
+        source: BinarySource,
+    },
+    Missing,
+    Installing {
+        stage: String,
+        progress: f32,
+    },
+    Error(String),
+}
+
+impl BinaryState {
+    pub fn is_ready(&self) -> bool {
+        matches!(self, BinaryState::Ready { .. })
+    }
+
+    pub fn path(&self) -> Option<&PathBuf> {
+        match self {
+            BinaryState::Ready { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct BinaryToolchain {
+    pub yt_dlp: BinaryState,
+    pub ffmpeg: BinaryState,
+}
+
+impl Default for BinaryToolchain {
+    fn default() -> Self {
+        Self {
+            yt_dlp: BinaryState::Checking,
+            ffmpeg: BinaryState::Checking,
+        }
+    }
+}
+
+impl BinaryToolchain {
+    pub fn all_ready(&self) -> bool {
+        self.yt_dlp.is_ready() && self.ffmpeg.is_ready()
+    }
+}
+
+fn yt_dlp_filename() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "yt-dlp.exe"
+    } else {
+        "yt-dlp"
+    }
+}
+
+fn ffmpeg_filename() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    }
+}
+
+fn make_command(program: &Path) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(program);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+    cmd
+}
+
+async fn probe_version(program: &Path, arg: &str) -> Option<String> {
+    let output = make_command(program).arg(arg).output().await.ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let first_line = stdout.lines().next()?.trim();
+    if first_line.is_empty() {
+        return None;
+    }
+    // Trim verbose ffmpeg banner down to version string
+    if let Some(rest) = first_line.strip_prefix("ffmpeg version ") {
+        let ver = rest.split_whitespace().next().unwrap_or(rest);
+        Some(ver.to_string())
+    } else {
+        Some(first_line.to_string())
+    }
+}
+
+fn find_in_path(binary_name: &str) -> Option<PathBuf> {
+    let path_var = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path_var) {
+        let candidate = dir.join(binary_name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// Detect `yt-dlp` and `ffmpeg`, preferring Klipbox-managed binaries in AppData
+/// and falling back to the system PATH.
+pub async fn detect_toolchain() -> BinaryToolchain {
+    let managed_dir = runtime::bin_dir();
+    logger::info(
+        "Binaries",
+        format!(
+            "Scanning toolchain (managed dir: {})",
+            managed_dir.display()
+        ),
+    );
+
+    // 1. Detect yt-dlp
+    let yt_dlp_managed = managed_dir.join(yt_dlp_filename());
+    let yt_dlp = if yt_dlp_managed.is_file() {
+        if let Some(version) = probe_version(&yt_dlp_managed, "--version").await {
+            BinaryState::Ready {
+                path: yt_dlp_managed,
+                version,
+                source: BinarySource::Managed,
+            }
+        } else {
+            BinaryState::Missing
+        }
+    } else if let Some(sys_path) = find_in_path(yt_dlp_filename()) {
+        if let Some(version) = probe_version(&sys_path, "--version").await {
+            BinaryState::Ready {
+                path: sys_path,
+                version,
+                source: BinarySource::SystemPath,
+            }
+        } else {
+            BinaryState::Missing
+        }
+    } else {
+        BinaryState::Missing
+    };
+
+    // 2. Detect ffmpeg
+    let ffmpeg_managed = managed_dir.join(ffmpeg_filename());
+    let ffmpeg = if ffmpeg_managed.is_file() {
+        if let Some(version) = probe_version(&ffmpeg_managed, "-version").await {
+            BinaryState::Ready {
+                path: ffmpeg_managed,
+                version,
+                source: BinarySource::Managed,
+            }
+        } else {
+            BinaryState::Missing
+        }
+    } else if let Some(sys_path) = find_in_path(ffmpeg_filename()) {
+        if let Some(version) = probe_version(&sys_path, "-version").await {
+            BinaryState::Ready {
+                path: sys_path,
+                version,
+                source: BinarySource::SystemPath,
+            }
+        } else {
+            BinaryState::Missing
+        }
+    } else {
+        BinaryState::Missing
+    };
+
+    match &yt_dlp {
+        BinaryState::Ready {
+            path,
+            version,
+            source,
+        } => logger::info(
+            "Binaries",
+            format!(
+                "yt-dlp ready: v{version} ({}) at {}",
+                source.label(),
+                path.display()
+            ),
+        ),
+        _ => logger::warn("Binaries", "yt-dlp not found in AppData or System PATH"),
+    }
+    match &ffmpeg {
+        BinaryState::Ready {
+            path,
+            version,
+            source,
+        } => logger::info(
+            "Binaries",
+            format!(
+                "ffmpeg ready: v{version} ({}) at {}",
+                source.label(),
+                path.display()
+            ),
+        ),
+        _ => logger::warn("Binaries", "ffmpeg not found in AppData or System PATH"),
+    }
+
+    BinaryToolchain { yt_dlp, ffmpeg }
+}
+
+/// Download the latest official `yt-dlp` release into Klipbox AppData `bin/`.
+pub async fn install_yt_dlp<F>(mut on_progress: F) -> Result<BinaryState>
+where
+    F: FnMut(String, f32),
+{
+    let url = if cfg!(target_os = "windows") {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
+    } else if cfg!(target_os = "macos") {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp_macos"
+    } else {
+        "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp"
+    };
+
+    on_progress("Connecting to GitHub Releases...".into(), 5.0);
+
+    let client = reqwest::Client::builder()
+        .user_agent("Klipbox/0.1")
+        .build()?;
+    let resp = client.get(url).send().await?.error_for_status()?;
+    let total = resp.content_length().unwrap_or(0);
+
+    let target = runtime::bin_dir().join(yt_dlp_filename());
+    let temp = target.with_extension("download");
+    let mut file = tokio::fs::File::create(&temp).await?;
+
+    let mut downloaded: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        file.write_all(&bytes).await?;
+        downloaded += bytes.len() as u64;
+        if total > 0 {
+            let pct = (downloaded as f32 / total as f32) * 90.0 + 5.0;
+            on_progress("Downloading yt-dlp...".into(), pct);
+        }
+    }
+    file.flush().await?;
+    drop(file);
+
+    tokio::fs::rename(&temp, &target).await?;
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let perms = std::fs::Permissions::from_mode(0o755);
+        let _ = std::fs::set_permissions(&target, perms);
+    }
+
+    on_progress("Verifying yt-dlp...".into(), 98.0);
+    let version = probe_version(&target, "--version")
+        .await
+        .ok_or_else(|| anyhow!("Downloaded yt-dlp failed version check"))?;
+
+    Ok(BinaryState::Ready {
+        path: target,
+        version,
+        source: BinarySource::Managed,
+    })
+}
+
+/// Download & extract official `ffmpeg` essentials into Klipbox AppData `bin/`.
+pub async fn install_ffmpeg<F>(mut on_progress: F) -> Result<BinaryState>
+where
+    F: FnMut(String, f32),
+{
+    if !cfg!(target_os = "windows") {
+        return Err(anyhow!(
+            "Automatic ffmpeg download is currently configured for Windows. Please install ffmpeg via your package manager."
+        ));
+    }
+
+    let url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip";
+    on_progress("Connecting to ffmpeg builds...".into(), 5.0);
+
+    let client = reqwest::Client::builder()
+        .user_agent("Klipbox/0.1")
+        .build()?;
+    let resp = client.get(url).send().await?.error_for_status()?;
+    let total = resp.content_length().unwrap_or(0);
+
+    let zip_path = runtime::bin_dir().join("ffmpeg-essentials.zip");
+    let mut file = tokio::fs::File::create(&zip_path).await?;
+
+    let mut downloaded: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        file.write_all(&bytes).await?;
+        downloaded += bytes.len() as u64;
+        if total > 0 {
+            let pct = (downloaded as f32 / total as f32) * 75.0 + 5.0;
+            on_progress("Downloading ffmpeg archive...".into(), pct);
+        }
+    }
+    file.flush().await?;
+    drop(file);
+
+    on_progress("Extracting ffmpeg.exe & ffprobe.exe...".into(), 85.0);
+    let zip_clone = zip_path.clone();
+    let bin_dir = runtime::bin_dir();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let f = std::fs::File::open(&zip_clone).context("open ffmpeg zip")?;
+        let mut archive = zip::ZipArchive::new(f).context("read ffmpeg zip")?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)?;
+            let name = entry.name().to_string();
+            if name.ends_with("/bin/ffmpeg.exe") || name.ends_with("/bin/ffprobe.exe") {
+                let out_name = Path::new(&name)
+                    .file_name()
+                    .ok_or_else(|| anyhow!("invalid zip entry"))?;
+                let mut out_file = std::fs::File::create(bin_dir.join(out_name))?;
+                std::io::copy(&mut entry, &mut out_file)?;
+            }
+        }
+        let _ = std::fs::remove_file(&zip_clone);
+        Ok(())
+    })
+    .await??;
+
+    on_progress("Verifying ffmpeg...".into(), 98.0);
+    let target = runtime::bin_dir().join(ffmpeg_filename());
+    let version = probe_version(&target, "-version")
+        .await
+        .ok_or_else(|| anyhow!("Extracted ffmpeg failed version check"))?;
+
+    Ok(BinaryState::Ready {
+        path: target,
+        version,
+        source: BinarySource::Managed,
+    })
+}
