@@ -341,6 +341,15 @@ pub fn render_settings(
             cx.listener(|this, _, _, cx| {
                 this.install_ffmpeg(cx);
             }),
+        ))
+        .child(render_binary_row(
+            "aria2c (Optional)",
+            "16-connection turbo accelerator for full, untrimmed YouTube videos",
+            &app.toolchain.aria2c,
+            "install-aria2c",
+            cx.listener(|this, _, _, cx| {
+                this.install_aria2c(cx);
+            }),
         ));
 
     let mut root = v_flex()
