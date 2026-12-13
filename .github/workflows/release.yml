@@ -173,18 +173,32 @@ jobs:
     runs-on: ubuntu-latest
     if: startsWith(github.ref, 'refs/tags/v')
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
       - uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
+      - name: Generate Release Changelog
+        id: changelog
+        run: |
+          TAG="${{ github.ref_name }}"
+          python3 scripts/generate-changelog.py \
+            --tag "$TAG" \
+            --repo "${{ github.repository }}" \
+            --out release-notes.md
+          if [[ "$TAG" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
           files: artifacts/*
-          generate_release_notes: true
-          body: |
-            ### First Launch Notes (Unsigned Builds)
-            - **Windows**: If SmartScreen appears, click **More info → Run anyway**.
-            - **macOS**: Drag **Klipbox.app** to Applications, then run `xattr -cr /Applications/Klipbox.app` in Terminal (or allow in **System Settings → Privacy & Security → Open Anyway**).
-            - **Linux**: Extract the `.tar.gz` and run `./klipbox` (optionally install `klipbox.desktop` to `~/.local/share/applications/`).
+          body_path: release-notes.md
+          prerelease: ${{ steps.changelog.outputs.prerelease == 'true' }}
