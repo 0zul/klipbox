@@ -681,6 +681,40 @@ impl KlipboxApp {
         cx.notify();
     }
 
+    pub fn pick_download_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Download Folder".into()),
+        });
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(path) = paths.into_iter().next()
+            {
+                let _ = std::fs::create_dir_all(&path);
+                let path_str = path.to_string_lossy().to_string();
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        this.download_dir_input.update(cx, |s, cx| {
+                            s.set_value(path_str, window, cx);
+                        });
+                        this.settings.download_dir = path.clone();
+                        this.settings.save();
+                        logger::info(
+                            "Settings",
+                            format!("Download directory changed to {}", path.display()),
+                        );
+                        this.status_banner = Some(("Download folder updated.".into(), false));
+                        cx.notify();
+                    });
+                });
+            }
+        })
+        .detach();
+    }
+
     pub fn apply_download_dir(&mut self, cx: &mut Context<Self>) {
         let raw = self.download_dir_input.read(cx).value().trim().to_string();
         if !raw.is_empty() {
