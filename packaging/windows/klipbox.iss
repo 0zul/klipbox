@@ -1,5 +1,5 @@
 ; Klipbox Windows Installer Script (Inno Setup 6)
-; Compile via: scripts\build-release.ps1  OR  iscc /DMyAppVersion=0.11.0 installer\klipbox.iss
+; Compile via: scripts\build-release.ps1  OR  iscc /DMyAppVersion=0.14.0 packaging\windows\klipbox.iss
 
 #ifndef MyAppVersion
   #define MyAppVersion "0.11.0"
@@ -20,9 +20,9 @@ DefaultGroupName={#MyAppName}
 AllowNoIcons=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
-OutputDir=..\dist
+OutputDir=..\..\dist
 OutputBaseFilename=Klipbox-Setup-v{#MyAppVersion}-x64
-SetupIconFile=..\assets\icon.ico
+SetupIconFile=..\..\assets\icon.ico
 UninstallDisplayIcon={app}\{#MyAppExeName}
 Compression=lzma2/ultra64
 SolidCompression=yes
@@ -39,7 +39,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\..\target\release\{#MyAppExeName}"; DestDir: "{app}"; Flags: ignoreversion
 
 [Icons]
 Name: "{group}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"
