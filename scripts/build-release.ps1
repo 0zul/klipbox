@@ -25,9 +25,10 @@ try {
 
     # 1. Portable ZIP package
     $exePath = Join-Path $root "target\release\klipbox.exe"
+    $licensePath = Join-Path $root "LICENSE"
     $portableZip = Join-Path $distDir "Klipbox-Portable-v$version-x64.zip"
     if (Test-Path $portableZip) { Remove-Item $portableZip -Force }
-    Compress-Archive -Path $exePath -DestinationPath $portableZip -CompressionLevel Optimal
+    Compress-Archive -Path @($exePath, $licensePath) -DestinationPath $portableZip -CompressionLevel Optimal
     Write-Host "==> Portable ZIP ready: $portableZip" -ForegroundColor Green
 
     # 2. Windows Setup Installer via Inno Setup 6
