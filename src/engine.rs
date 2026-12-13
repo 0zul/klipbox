@@ -120,6 +120,7 @@ pub fn cleanup_residual_files(
             let lower = name.to_lowercase();
             let is_temp_ext = lower.ends_with(".part")
                 || lower.ends_with(".ytdl")
+                || lower.ends_with(".aria2")
                 || lower.contains(".part-frag")
                 || lower.contains(".temp.")
                 || lower.ends_with(".tmp");
@@ -589,8 +590,19 @@ pub async fn run_download<F>(
         args.push("m3u8:native".into());
     }
 
-    // Use 10M HTTP range chunks on YouTube untrimmed downloads to avoid single-request throttling
-    if job.platform == Platform::YouTube && !job.is_live && !is_trimmed {
+    // For untrimmed, non-live YouTube videos: use aria2c (16 parallel range connections)
+    // when installed, otherwise fall back to 10M HTTP chunks to avoid single-stream throttling.
+    let use_aria2c =
+        job.platform == Platform::YouTube && !job.is_live && !is_trimmed && toolchain.aria2c.is_ready();
+    if use_aria2c {
+        args.push("--downloader".into());
+        args.push("http,https:aria2c".into());
+        args.push("--downloader-args".into());
+        args.push(
+            "aria2c:-x 16 -s 16 -k 1M --file-allocation=none --summary-interval=1 --console-log-level=warn"
+                .into(),
+        );
+    } else if job.platform == Platform::YouTube && !job.is_live && !is_trimmed {
         args.push("--http-chunk-size".into());
         args.push("10M".into());
     }
@@ -704,6 +716,16 @@ pub async fn run_download<F>(
     let mut tracked_files: Vec<PathBuf> = job.tracked_files.clone();
 
     let mut cmd = build_cmd(&yt_dlp);
+    // Prepend Klipbox managed bin dir to PATH so yt-dlp finds managed aria2c.exe seamlessly
+    if let Some(aria_dir) = toolchain.aria2c.path().and_then(|p| p.parent()) {
+        let mut paths = vec![aria_dir.to_path_buf()];
+        if let Some(existing) = std::env::var_os("PATH") {
+            paths.extend(std::env::split_paths(&existing));
+        }
+        if let Ok(joined) = std::env::join_paths(paths) {
+            cmd.env("PATH", joined);
+        }
+    }
     cmd.args(&args)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -994,7 +1016,18 @@ fn handle_stream_line<F>(
         }
     }
 
-    // 3. FFmpeg live progress lines (used on HLS / Twitch / Kick / --download-sections)
+    // 3a. aria2c live progress lines (e.g. `[#abc123 12MiB/150MiB(8%) CN:16 DL:14.2MiB ETA:9s]`)
+    if let Some((pct, speed, eta, size_str)) = parse_aria2c_progress(trimmed) {
+        on_event(DownloadEvent::Progress {
+            percent: pct,
+            speed,
+            eta,
+            total_size: size_str,
+        });
+        return;
+    }
+
+    // 3b. FFmpeg live progress lines (used on HLS / Twitch / Kick / --download-sections)
     if let Some((pct, speed, eta, size_str)) =
         parse_ffmpeg_progress(trimmed, target_duration, tracker)
     {
@@ -1153,6 +1186,62 @@ fn prefer_youtube_hls_selector(base: &str) -> String {
         );
     }
     format!("bestvideo[protocol^=m3u8]+bestaudio[protocol^=m3u8]/{base}")
+}
+
+/// Parses aria2c progress lines such as:
+/// `[#1a2b3c 12.5MiB/150MiB(8%) CN:16 DL:14.2MiB ETA:9s]`
+fn parse_aria2c_progress(line: &str) -> Option<(f32, String, String, String)> {
+    if !line.starts_with("[#") || !line.contains("DL:") {
+        return None;
+    }
+    let inner = line.trim_start_matches('[').trim_end_matches(']');
+    let mut percent: f32 = 0.0;
+    let mut size_display = "—".to_string();
+    let mut speed_display = "—".to_string();
+    let mut eta_display = "—".to_string();
+
+    for token in inner.split_whitespace() {
+        if token.contains('/') && token.contains('%') {
+            if let Some(paren_start) = token.find('(')
+                && let Some(pct_end) = token.find('%')
+                && pct_end > paren_start
+            {
+                if let Ok(p) = token[paren_start + 1..pct_end].parse::<f32>() {
+                    percent = p.clamp(0.0, 100.0);
+                }
+                let size_part = &token[..paren_start];
+                let mut split = size_part.split('/');
+                if let (Some(dl), Some(tot)) = (split.next(), split.next()) {
+                    let dl_fmt = format_yt_dlp_size(dl);
+                    let tot_fmt = format_yt_dlp_size(tot);
+                    size_display = format!("{dl_fmt} / {tot_fmt}");
+                }
+            }
+        } else if let Some(dl_speed) = token.strip_prefix("DL:") {
+            if let Some(bytes) = model::parse_size_to_bytes(dl_speed) {
+                speed_display = model::format_speed(bytes as f64);
+            }
+        } else if let Some(eta) = token.strip_prefix("ETA:") {
+            eta_display = eta.to_string();
+        }
+    }
+
+    Some((percent, speed_display, eta_display, size_display))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_aria2c_progress_line() {
+        let line = "[#1a2b3c 12MiB/150MiB(8%) CN:16 DL:14.5MiB ETA:9s]";
+        let parsed = parse_aria2c_progress(line).expect("should parse aria2c line");
+        assert!((parsed.0 - 8.0).abs() < 0.01);
+        assert_eq!(parsed.1, "14.50 MB/s");
+        assert_eq!(parsed.2, "9s");
+        assert_eq!(parsed.3, "12.0 MB / 150.0 MB");
+    }
 }
 
 fn extract_destination_path(line: &str) -> Option<PathBuf> {
