@@ -130,8 +130,10 @@ klipbox/
 │   ├── fonts/               # Embedded Plus Jakarta Sans font family
 │   ├── icon.ico             # Multi-resolution Windows app & installer icon
 │   └── icon.png             # 256×256 transparent app icon
-├── installer/
-│   └── klipbox.iss          # Inno Setup 6 per-user installer script
+├── packaging/
+│   ├── windows/klipbox.iss          # Inno Setup 6 per-user Windows installer
+│   ├── macos/Info.plist.template    # macOS Klipbox.app bundle metadata
+│   └── linux/klipbox.desktop        # Linux XDG desktop launcher entry
 ├── scripts/
 │   └── build-release.ps1    # Automated release packager (Portable + Setup)
 ├── src/
