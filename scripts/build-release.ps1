@@ -1,0 +1,55 @@
+# Builds Klipbox release binary, Portable ZIP, and Windows Setup Installer (Inno Setup)
+$ErrorActionPreference = "Stop"
+
+$root = Split-Path -Parent $PSScriptRoot
+Push-Location $root
+
+try {
+    # Extract version from Cargo.toml
+    $cargoToml = Get-Content (Join-Path $root "Cargo.toml") -Raw
+    if ($cargoToml -match 'version\s*=\s*"([^"]+)"') {
+        $version = $Matches[1]
+    } else {
+        throw "Could not determine version from Cargo.toml"
+    }
+
+    Write-Host "==> Building Klipbox v$version (Release)..." -ForegroundColor Cyan
+    cargo test
+    if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
+
+    cargo build --release
+    if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
+
+    $distDir = Join-Path $root "dist"
+    New-Item -ItemType Directory -Force -Path $distDir | Out-Null
+
+    # 1. Portable ZIP package
+    $exePath = Join-Path $root "target\release\klipbox.exe"
+    $portableZip = Join-Path $distDir "Klipbox-Portable-v$version-x64.zip"
+    if (Test-Path $portableZip) { Remove-Item $portableZip -Force }
+    Compress-Archive -Path $exePath -DestinationPath $portableZip -CompressionLevel Optimal
+    Write-Host "==> Portable ZIP ready: $portableZip" -ForegroundColor Green
+
+    # 2. Windows Setup Installer via Inno Setup 6
+    $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
+    if (-not $iscc) {
+        $defaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+        if (Test-Path $defaultIscc) { $iscc = $defaultIscc }
+    }
+
+    if ($iscc) {
+        Write-Host "==> Compiling Windows Setup Installer via Inno Setup..." -ForegroundColor Cyan
+        & $iscc "/DMyAppVersion=$version" (Join-Path $root "installer\klipbox.iss")
+        if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
+        $setupExe = Join-Path $distDir "Klipbox-Setup-v$version-x64.exe"
+        Write-Host "==> Windows Installer ready: $setupExe" -ForegroundColor Green
+    } else {
+        Write-Host ""
+        Write-Host "NOTE: Inno Setup 6 (ISCC.exe) is not installed, so only the Portable ZIP was created." -ForegroundColor Yellow
+        Write-Host "To build the Windows Setup Installer too, install Inno Setup 6:" -ForegroundColor Yellow
+        Write-Host "  winget install JRSoftware.InnoSetup" -ForegroundColor White
+        Write-Host "Then re-run: .\scripts\build-release.ps1" -ForegroundColor White
+    }
+} finally {
+    Pop-Location
+}
