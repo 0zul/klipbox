@@ -196,6 +196,47 @@ pub struct VideoFormatOption {
     pub estimated_bytes: Option<u64>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum LiveStatus {
+    #[default]
+    NotLive,
+    IsLive,
+    IsUpcoming,
+    PostLive,
+    WasLive,
+}
+
+impl LiveStatus {
+    pub fn from_yt_dlp(raw: Option<&str>, is_live: bool, was_live: bool) -> Self {
+        match raw.map(|s| s.trim().to_lowercase()).as_deref() {
+            Some("is_live") => LiveStatus::IsLive,
+            Some("is_upcoming") => LiveStatus::IsUpcoming,
+            Some("post_live") => LiveStatus::PostLive,
+            Some("was_live") => LiveStatus::WasLive,
+            Some("not_live") => LiveStatus::NotLive,
+            _ => {
+                if is_live {
+                    LiveStatus::IsLive
+                } else if was_live {
+                    LiveStatus::WasLive
+                } else {
+                    LiveStatus::NotLive
+                }
+            }
+        }
+    }
+
+    pub fn badge_label(self) -> Option<&'static str> {
+        match self {
+            LiveStatus::NotLive => None,
+            LiveStatus::IsLive => Some("LIVE STREAM"),
+            LiveStatus::IsUpcoming => Some("UPCOMING"),
+            LiveStatus::PostLive => Some("POST-LIVE · PROCESSING"),
+            LiveStatus::WasLive => Some("WAS LIVE · VOD"),
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct MediaInfo {
@@ -210,6 +251,7 @@ pub struct MediaInfo {
     pub thumbnail_url: Option<String>,
     pub thumbnail_path: Option<PathBuf>,
     pub is_live: bool,
+    pub live_status: LiveStatus,
     pub best_audio_bytes: Option<u64>,
     pub video_formats: Vec<VideoFormatOption>,
 }
@@ -665,5 +707,33 @@ mod tests {
         assert_eq!(format_eta_human(45), "45s");
         assert_eq!(format_eta_human(98), "1m 38s");
         assert_eq!(format_eta_human(4380), "1h 13m");
+    }
+
+    #[test]
+    fn parses_yt_dlp_live_status() {
+        assert_eq!(
+            LiveStatus::from_yt_dlp(Some("post_live"), false, true),
+            LiveStatus::PostLive
+        );
+        assert_eq!(
+            LiveStatus::from_yt_dlp(Some("was_live"), false, true),
+            LiveStatus::WasLive
+        );
+        assert_eq!(
+            LiveStatus::from_yt_dlp(Some("is_live"), true, false),
+            LiveStatus::IsLive
+        );
+        assert_eq!(
+            LiveStatus::from_yt_dlp(Some("is_upcoming"), false, false),
+            LiveStatus::IsUpcoming
+        );
+        assert_eq!(
+            LiveStatus::from_yt_dlp(None, false, true),
+            LiveStatus::WasLive
+        );
+        assert_eq!(
+            LiveStatus::from_yt_dlp(Some("not_live"), false, false),
+            LiveStatus::NotLive
+        );
     }
 }
