@@ -40,7 +40,7 @@ pub fn install() {
             "Klipbox Crash Report\n\
              ====================\n\
              Timestamp : {timestamp}\n\
-             Version   : {}\n\
+             Version   : {} ({})\n\
              OS / Arch : {} / {}\n\
              Thread    : {thread_name}\n\
              Location  : {location}\n\
@@ -50,6 +50,7 @@ pub fn install() {
              Backtrace:\n\
              {backtrace}\n",
             env!("CARGO_PKG_VERSION"),
+            env!("KLIPBOX_GIT_HASH"),
             std::env::consts::OS,
             std::env::consts::ARCH,
             logger::log_file_path().display(),
