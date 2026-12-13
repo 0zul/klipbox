@@ -1,5 +1,5 @@
 use crate::model::{
-    self, AudioFormat, LiveStatus, MediaInfo, MediaMode, Platform, VideoContainer,
+    self, AudioFormat, LiveStatus, MediaInfo, MediaMode, Platform, VerticalExport, VideoContainer,
 };
 use crate::theme::{Palette, platform_border, platform_tint};
 use crate::ui::{KlipboxApp, LayoutTier, NavTab};
@@ -626,6 +626,65 @@ fn render_format_picker_card(
                                         .child(container.label())
                                 },
                             ))),
+                    )
+                    .child(
+                        // 9:16 Vertical Export selector (Shorts / Reels / TikTok)
+                        v_flex()
+                            .gap_1p5()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(Palette::fg_muted())
+                                    .child("VERTICAL EXPORT (SHORTS / REELS / TIKTOK)"),
+                            )
+                            .child(h_flex().flex_wrap().gap_2().children(
+                                VerticalExport::ALL.into_iter().map(|mode| {
+                                    let selected = app.vertical_export == mode;
+                                    div()
+                                        .id(SharedString::from(format!("vert-{}", mode.label())))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.vertical_export = mode;
+                                            cx.notify();
+                                        }))
+                                        .px_3()
+                                        .py_1p5()
+                                        .rounded(px(8.))
+                                        .border_1()
+                                        .bg(if selected {
+                                            Palette::accent().alpha(0.16)
+                                        } else {
+                                            Palette::bg_elevated()
+                                        })
+                                        .border_color(if selected {
+                                            Palette::accent()
+                                        } else {
+                                            Palette::border()
+                                        })
+                                        .child(
+                                            v_flex()
+                                                .gap_0p5()
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .font_weight(FontWeight::SEMIBOLD)
+                                                        .text_color(if selected {
+                                                            Palette::accent()
+                                                        } else {
+                                                            Palette::fg_primary()
+                                                        })
+                                                        .child(mode.label()),
+                                                )
+                                                .child(
+                                                    div()
+                                                        .text_xs()
+                                                        .text_color(Palette::fg_muted())
+                                                        .child(mode.description()),
+                                                ),
+                                        )
+                                }),
+                            )),
                     ),
             )
         })
@@ -983,7 +1042,16 @@ fn render_action_bar(
                 .get(app.selected_format_idx)
                 .map(|f| f.label.as_str())
                 .unwrap_or("Best");
-            format!("{} · {}", tier, app.video_container.label())
+            if app.vertical_export.is_enabled() {
+                format!(
+                    "{} · {} · {}",
+                    tier,
+                    app.video_container.label(),
+                    app.vertical_export.label()
+                )
+            } else {
+                format!("{} · {}", tier, app.video_container.label())
+            }
         }
         MediaMode::Audio => format!("Audio · {}", app.audio_format.label()),
     };
