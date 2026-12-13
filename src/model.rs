@@ -1,0 +1,615 @@
+use crate::runtime;
+use crate::theme::Palette;
+use chrono::{DateTime, Utc};
+use gpui_kit::Hsla;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+use uuid::Uuid;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Platform {
+    YouTube,
+    Twitch,
+    Kick,
+    Other,
+}
+
+impl Platform {
+    pub fn detect(raw_url: &str) -> Self {
+        let lower = raw_url.trim().to_lowercase();
+        if lower.contains("youtube.com") || lower.contains("youtu.be") {
+            Platform::YouTube
+        } else if lower.contains("twitch.tv") {
+            Platform::Twitch
+        } else if lower.contains("kick.com") {
+            Platform::Kick
+        } else {
+            Platform::Other
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            Platform::YouTube => "YouTube",
+            Platform::Twitch => "Twitch VOD",
+            Platform::Kick => "Kick VOD",
+            Platform::Other => "Web Media",
+        }
+    }
+
+    pub fn short_tag(&self) -> &'static str {
+        match self {
+            Platform::YouTube => "YT",
+            Platform::Twitch => "TWITCH",
+            Platform::Kick => "KICK",
+            Platform::Other => "MEDIA",
+        }
+    }
+
+    pub fn color(&self) -> Hsla {
+        match self {
+            Platform::YouTube => Palette::youtube(),
+            Platform::Twitch => Palette::twitch(),
+            Platform::Kick => Palette::kick(),
+            Platform::Other => Palette::accent(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaMode {
+    Video,
+    Audio,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum VideoContainer {
+    Mp4,
+    Mkv,
+    Webm,
+}
+
+impl VideoContainer {
+    pub const ALL: [VideoContainer; 3] = [
+        VideoContainer::Mp4,
+        VideoContainer::Mkv,
+        VideoContainer::Webm,
+    ];
+
+    pub fn ext(&self) -> &'static str {
+        match self {
+            VideoContainer::Mp4 => "mp4",
+            VideoContainer::Mkv => "mkv",
+            VideoContainer::Webm => "webm",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            VideoContainer::Mp4 => "MP4",
+            VideoContainer::Mkv => "MKV",
+            VideoContainer::Webm => "WebM",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum AudioFormat {
+    Mp3,
+    Flac,
+    Opus,
+    M4a,
+}
+
+impl AudioFormat {
+    pub const ALL: [AudioFormat; 4] = [
+        AudioFormat::Mp3,
+        AudioFormat::Flac,
+        AudioFormat::Opus,
+        AudioFormat::M4a,
+    ];
+
+    pub fn ext(&self) -> &'static str {
+        match self {
+            AudioFormat::Mp3 => "mp3",
+            AudioFormat::Flac => "flac",
+            AudioFormat::Opus => "opus",
+            AudioFormat::M4a => "m4a",
+        }
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            AudioFormat::Mp3 => "MP3",
+            AudioFormat::Flac => "FLAC",
+            AudioFormat::Opus => "OPUS",
+            AudioFormat::M4a => "M4A",
+        }
+    }
+
+    pub fn description(&self) -> &'static str {
+        match self {
+            AudioFormat::Mp3 => "320k universal",
+            AudioFormat::Flac => "Lossless",
+            AudioFormat::Opus => "High efficiency",
+            AudioFormat::M4a => "AAC studio",
+        }
+    }
+
+    pub fn estimated_kbps(&self) -> f64 {
+        match self {
+            AudioFormat::Mp3 => 320.0,
+            AudioFormat::Flac => 900.0,
+            AudioFormat::Opus => 160.0,
+            AudioFormat::M4a => 256.0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VideoFormatOption {
+    pub label: String,
+    pub sublabel: String,
+    pub height: u32,
+    pub fps: Option<u32>,
+    pub selector: String,
+    pub estimated_bytes: Option<u64>,
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct MediaInfo {
+    pub id: String,
+    pub url: String,
+    pub platform: Platform,
+    pub title: String,
+    pub uploader: String,
+    pub duration_secs: Option<u64>,
+    pub view_count: Option<u64>,
+    pub upload_date: Option<String>,
+    pub thumbnail_url: Option<String>,
+    pub thumbnail_path: Option<PathBuf>,
+    pub is_live: bool,
+    pub best_audio_bytes: Option<u64>,
+    pub video_formats: Vec<VideoFormatOption>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TrimRange {
+    pub enabled: bool,
+    pub start_secs: u64,
+    pub end_secs: u64,
+}
+
+impl TrimRange {
+    pub fn clip_duration(&self) -> u64 {
+        self.end_secs.saturating_sub(self.start_secs)
+    }
+
+    pub fn yt_dlp_section(&self) -> Option<String> {
+        if !self.enabled || self.end_secs <= self.start_secs {
+            return None;
+        }
+        Some(format!(
+            "*{}-{}",
+            format_hms(self.start_secs),
+            format_hms(self.end_secs)
+        ))
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DownloadStatus {
+    Queued,
+    Downloading,
+    Paused,
+    PostProcessing,
+    Completed,
+    Failed(String),
+    Cancelled,
+}
+
+impl DownloadStatus {
+    pub fn is_active(&self) -> bool {
+        matches!(
+            self,
+            DownloadStatus::Queued
+                | DownloadStatus::Downloading
+                | DownloadStatus::Paused
+                | DownloadStatus::PostProcessing
+        )
+    }
+
+    pub fn is_running(&self) -> bool {
+        matches!(
+            self,
+            DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::PostProcessing
+        )
+    }
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            DownloadStatus::Queued => "Queued",
+            DownloadStatus::Downloading => "Downloading",
+            DownloadStatus::Paused => "Paused",
+            DownloadStatus::PostProcessing => "Muxing / Converting",
+            DownloadStatus::Completed => "Completed",
+            DownloadStatus::Failed(_) => "Failed",
+            DownloadStatus::Cancelled => "Cancelled",
+        }
+    }
+}
+
+#[derive(Debug, Clone)]
+#[allow(dead_code)]
+pub struct DownloadJob {
+    pub id: Uuid,
+    pub url: String,
+    pub platform: Platform,
+    pub title: String,
+    pub uploader: String,
+    pub thumbnail_path: Option<PathBuf>,
+    pub mode: MediaMode,
+    pub video_container: VideoContainer,
+    pub audio_format: AudioFormat,
+    pub quality_label: String,
+    pub format_selector: String,
+    pub trim: Option<TrimRange>,
+    pub duration_secs: Option<u64>,
+    pub output_dir: PathBuf,
+    pub output_path: Option<PathBuf>,
+    pub tracked_files: Vec<PathBuf>,
+    pub embed_thumbnail: bool,
+    pub embed_metadata: bool,
+    pub concurrent_fragments: u32,
+    pub is_live: bool,
+    pub progress: f32,
+    pub speed: String,
+    pub eta: String,
+    pub total_size: String,
+    pub status: DownloadStatus,
+    pub created_at: DateTime<Utc>,
+}
+
+impl DownloadJob {
+    pub fn format_badge(&self) -> String {
+        match self.mode {
+            MediaMode::Video => format!("{} · {}", self.quality_label, self.video_container.label()),
+            MediaMode::Audio => format!("Audio · {}", self.audio_format.label()),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub id: Uuid,
+    pub url: String,
+    pub platform: Platform,
+    pub title: String,
+    pub uploader: String,
+    pub format_badge: String,
+    pub trim_label: Option<String>,
+    pub output_path: Option<PathBuf>,
+    pub output_dir: PathBuf,
+    pub completed_at: DateTime<Utc>,
+}
+
+impl HistoryEntry {
+    pub fn from_job(job: &DownloadJob) -> Self {
+        let trim_label = job.trim.and_then(|t| {
+            if t.enabled && t.end_secs > t.start_secs {
+                Some(format!(
+                    "{} - {}",
+                    format_hms(t.start_secs),
+                    format_hms(t.end_secs)
+                ))
+            } else {
+                None
+            }
+        });
+        Self {
+            id: job.id,
+            url: job.url.clone(),
+            platform: job.platform,
+            title: job.title.clone(),
+            uploader: job.uploader.clone(),
+            format_badge: job.format_badge(),
+            trim_label,
+            output_path: job.output_path.clone(),
+            output_dir: job.output_dir.clone(),
+            completed_at: Utc::now(),
+        }
+    }
+}
+
+fn default_concurrent_fragments() -> u32 {
+    8
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppSettings {
+    pub download_dir: PathBuf,
+    pub default_mode: MediaMode,
+    pub default_video_container: VideoContainer,
+    pub default_audio_format: AudioFormat,
+    pub embed_thumbnail: bool,
+    pub embed_metadata: bool,
+    #[serde(default = "default_concurrent_fragments")]
+    pub concurrent_fragments: u32,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            download_dir: runtime::default_download_dir(),
+            default_mode: MediaMode::Video,
+            default_video_container: VideoContainer::Mp4,
+            default_audio_format: AudioFormat::Mp3,
+            embed_thumbnail: true,
+            embed_metadata: true,
+            concurrent_fragments: default_concurrent_fragments(),
+        }
+    }
+}
+
+impl AppSettings {
+    pub fn load() -> Self {
+        let path = runtime::settings_path();
+        if let Ok(raw) = std::fs::read_to_string(&path)
+            && let Ok(settings) = serde_json::from_str::<AppSettings>(&raw)
+        {
+            return settings;
+        }
+        Self::default()
+    }
+
+    pub fn save(&self) {
+        let path = runtime::settings_path();
+        if let Ok(json) = serde_json::to_string_pretty(self) {
+            let _ = std::fs::write(path, json);
+        }
+    }
+}
+
+pub fn load_history() -> Vec<HistoryEntry> {
+    let path = runtime::history_path();
+    if let Ok(raw) = std::fs::read_to_string(&path)
+        && let Ok(list) = serde_json::from_str::<Vec<HistoryEntry>>(&raw)
+    {
+        return list;
+    }
+    Vec::new()
+}
+
+pub fn save_history(entries: &[HistoryEntry]) {
+    let path = runtime::history_path();
+    if let Ok(json) = serde_json::to_string_pretty(entries) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+/// Format seconds as `HH:MM:SS` (always 3 segments for clean timestamp inputs).
+pub fn format_hms(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    format!("{h:02}:{m:02}:{s:02}")
+}
+
+/// Format seconds compactly (`MM:SS` under 1h, `H:MM:SS` over 1h).
+pub fn format_duration_compact(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m:02}:{s:02}")
+    }
+}
+
+/// Parse `SS`, `MM:SS`, or `HH:MM:SS` into total seconds.
+pub fn parse_timestamp(raw: &str) -> Option<u64> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let parts: Vec<&str> = trimmed.split(':').collect();
+    match parts.len() {
+        1 => parts[0].parse::<u64>().ok(),
+        2 => {
+            let m = parts[0].parse::<u64>().ok()?;
+            let s = parts[1].parse::<u64>().ok()?;
+            Some(m * 60 + s)
+        }
+        3 => {
+            let h = parts[0].parse::<u64>().ok()?;
+            let m = parts[1].parse::<u64>().ok()?;
+            let s = parts[2].parse::<u64>().ok()?;
+            Some(h * 3600 + m * 60 + s)
+        }
+        _ => None,
+    }
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    format!("~{}", format_bytes_exact(bytes))
+}
+
+pub fn format_bytes_exact(bytes: u64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+pub fn format_speed(bytes_per_sec: f64) -> String {
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    if bytes_per_sec <= 0.0 || !bytes_per_sec.is_finite() {
+        return "—".into();
+    }
+    if bytes_per_sec >= GB {
+        format!("{:.2} GB/s", bytes_per_sec / GB)
+    } else if bytes_per_sec >= MB {
+        format!("{:.2} MB/s", bytes_per_sec / MB)
+    } else if bytes_per_sec >= KB {
+        format!("{:.0} KB/s", bytes_per_sec / KB)
+    } else {
+        format!("{:.0} B/s", bytes_per_sec)
+    }
+}
+
+/// Formats remaining seconds into human-readable form (e.g. `1h 12m`, `5m 30s`, `42s`).
+pub fn format_eta_human(secs: u64) -> String {
+    let h = secs / 3600;
+    let m = (secs % 3600) / 60;
+    let s = secs % 60;
+    if h > 0 {
+        if m > 0 {
+            format!("{h}h {m}m")
+        } else {
+            format!("{h}h")
+        }
+    } else if m > 0 {
+        if s > 0 {
+            format!("{m}m {s}s")
+        } else {
+            format!("{m}m")
+        }
+    } else {
+        format!("{s}s")
+    }
+}
+
+/// Parses size strings like `51712KiB`, `12.5MiB`, `1.2GB`, `400KB` into bytes.
+pub fn parse_size_to_bytes(raw: &str) -> Option<u64> {
+    let s = raw.trim().trim_start_matches('~');
+    if s.is_empty() {
+        return None;
+    }
+    let split_idx = s
+        .find(|c: char| !c.is_ascii_digit() && c != '.')
+        .unwrap_or(s.len());
+    let num: f64 = s[..split_idx].parse().ok()?;
+    let unit = s[split_idx..].trim().to_lowercase();
+    let mult = match unit.as_str() {
+        "" | "b" => 1.0,
+        "kb" | "kib" | "k" => 1024.0,
+        "mb" | "mib" | "m" => 1024.0 * 1024.0,
+        "gb" | "gib" | "g" => 1024.0 * 1024.0 * 1024.0,
+        "tb" | "tib" | "t" => 1024.0 * 1024.0 * 1024.0 * 1024.0,
+        _ => return None,
+    };
+    Some((num * mult).round() as u64)
+}
+
+/// Proportionally scales a full-duration byte estimate when VOD trimming is active.
+pub fn scale_bytes_for_trim(
+    full_bytes: u64,
+    total_dur: Option<u64>,
+    trim: Option<TrimRange>,
+) -> u64 {
+    if let (Some(total), Some(range)) = (total_dur, trim)
+        && total > 0
+        && range.enabled
+        && range.end_secs > range.start_secs
+    {
+        let ratio = (range.clip_duration() as f64 / total as f64).clamp(0.0, 1.0);
+        return (full_bytes as f64 * ratio).round() as u64;
+    }
+    full_bytes
+}
+
+pub fn format_views(views: u64) -> String {
+    if views >= 1_000_000_000 {
+        format!("{:.1}B views", views as f64 / 1_000_000_000.0)
+    } else if views >= 1_000_000 {
+        format!("{:.1}M views", views as f64 / 1_000_000.0)
+    } else if views >= 1_000 {
+        format!("{:.1}K views", views as f64 / 1_000.0)
+    } else {
+        format!("{views} views")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn detects_supported_platforms() {
+        assert_eq!(
+            Platform::detect("https://www.youtube.com/watch?v=dQw4w9WgXcQ"),
+            Platform::YouTube
+        );
+        assert_eq!(Platform::detect("https://youtu.be/abc123"), Platform::YouTube);
+        assert_eq!(
+            Platform::detect("https://www.twitch.tv/videos/123456789"),
+            Platform::Twitch
+        );
+        assert_eq!(
+            Platform::detect("https://kick.com/video/abcdef-1234"),
+            Platform::Kick
+        );
+        assert_eq!(Platform::detect("https://example.com/v"), Platform::Other);
+    }
+
+    #[test]
+    fn parses_and_formats_timestamps() {
+        assert_eq!(parse_timestamp("45"), Some(45));
+        assert_eq!(parse_timestamp("02:30"), Some(150));
+        assert_eq!(parse_timestamp("01:02:03"), Some(3723));
+        assert_eq!(format_hms(3723), "01:02:03");
+        assert_eq!(format_duration_compact(150), "02:30");
+        assert_eq!(format_duration_compact(3723), "1:02:03");
+    }
+
+    #[test]
+    fn builds_yt_dlp_trim_section() {
+        let r = TrimRange {
+            enabled: true,
+            start_secs: 90,
+            end_secs: 300,
+        };
+        assert_eq!(r.yt_dlp_section().as_deref(), Some("*00:01:30-00:05:00"));
+        assert_eq!(r.clip_duration(), 210);
+    }
+
+    #[test]
+    fn formats_and_scales_estimated_size() {
+        assert_eq!(format_bytes(512 * 1024), "~512 KB");
+        assert_eq!(format_bytes(150 * 1024 * 1024), "~150.0 MB");
+        assert_eq!(format_bytes(2_684_354_560), "~2.50 GB");
+
+        let trim = TrimRange {
+            enabled: true,
+            start_secs: 0,
+            end_secs: 600,
+        };
+        assert_eq!(
+            scale_bytes_for_trim(1_000_000_000, Some(3600), Some(trim)),
+            166_666_667
+        );
+    }
+
+    #[test]
+    fn parses_kib_and_formats_speed_and_eta() {
+        assert_eq!(parse_size_to_bytes("51712KiB"), Some(51712 * 1024));
+        assert_eq!(format_bytes_exact(51712 * 1024), "50.5 MB");
+        assert_eq!(format_speed(6.5 * 1024.0 * 1024.0), "6.50 MB/s");
+        assert_eq!(format_eta_human(45), "45s");
+        assert_eq!(format_eta_human(98), "1m 38s");
+        assert_eq!(format_eta_human(4380), "1h 13m");
+    }
+}
