@@ -43,7 +43,7 @@ try {
 
     if ($iscc) {
         Write-Host "==> Compiling Windows Setup Installer via Inno Setup..." -ForegroundColor Cyan
-        & $iscc "/DMyAppVersion=$version" (Join-Path $root "installer\klipbox.iss")
+        & $iscc "/DMyAppVersion=$version" (Join-Path $root "packaging\windows\klipbox.iss")
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup compilation failed" }
         $setupExe = Join-Path $distDir "Klipbox-Setup-v$version-x64.exe"
         Write-Host "==> Windows Installer ready: $setupExe" -ForegroundColor Green
