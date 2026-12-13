@@ -56,6 +56,7 @@ impl BinaryState {
 pub struct BinaryToolchain {
     pub yt_dlp: BinaryState,
     pub ffmpeg: BinaryState,
+    pub aria2c: BinaryState,
 }
 
 impl Default for BinaryToolchain {
@@ -63,6 +64,7 @@ impl Default for BinaryToolchain {
         Self {
             yt_dlp: BinaryState::Checking,
             ffmpeg: BinaryState::Checking,
+            aria2c: BinaryState::Checking,
         }
     }
 }
@@ -89,6 +91,14 @@ fn ffmpeg_filename() -> &'static str {
     }
 }
 
+fn aria2c_filename() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "aria2c.exe"
+    } else {
+        "aria2c"
+    }
+}
+
 fn make_command(program: &Path) -> tokio::process::Command {
     let mut cmd = tokio::process::Command::new(program);
     #[cfg(target_os = "windows")]
@@ -106,8 +116,11 @@ async fn probe_version(program: &Path, arg: &str) -> Option<String> {
     if first_line.is_empty() {
         return None;
     }
-    // Trim verbose ffmpeg banner down to version string
+    // Trim verbose ffmpeg / aria2 banner down to version string
     if let Some(rest) = first_line.strip_prefix("ffmpeg version ") {
+        let ver = rest.split_whitespace().next().unwrap_or(rest);
+        Some(ver.to_string())
+    } else if let Some(rest) = first_line.strip_prefix("aria2 version ") {
         let ver = rest.split_whitespace().next().unwrap_or(rest);
         Some(ver.to_string())
     } else {
@@ -190,6 +203,32 @@ pub async fn detect_toolchain() -> BinaryToolchain {
         BinaryState::Missing
     };
 
+    // 3. Detect aria2c (optional turbo downloader for full YouTube videos)
+    let aria2c_managed = managed_dir.join(aria2c_filename());
+    let aria2c = if aria2c_managed.is_file() {
+        if let Some(version) = probe_version(&aria2c_managed, "--version").await {
+            BinaryState::Ready {
+                path: aria2c_managed,
+                version,
+                source: BinarySource::Managed,
+            }
+        } else {
+            BinaryState::Missing
+        }
+    } else if let Some(sys_path) = find_in_path(aria2c_filename()) {
+        if let Some(version) = probe_version(&sys_path, "--version").await {
+            BinaryState::Ready {
+                path: sys_path,
+                version,
+                source: BinarySource::SystemPath,
+            }
+        } else {
+            BinaryState::Missing
+        }
+    } else {
+        BinaryState::Missing
+    };
+
     match &yt_dlp {
         BinaryState::Ready {
             path,
@@ -220,8 +259,27 @@ pub async fn detect_toolchain() -> BinaryToolchain {
         ),
         _ => logger::warn("Binaries", "ffmpeg not found in AppData or System PATH"),
     }
+    match &aria2c {
+        BinaryState::Ready {
+            path,
+            version,
+            source,
+        } => logger::info(
+            "Binaries",
+            format!(
+                "aria2c ready: v{version} ({}) at {}",
+                source.label(),
+                path.display()
+            ),
+        ),
+        _ => logger::info("Binaries", "aria2c not installed (optional)"),
+    }
 
-    BinaryToolchain { yt_dlp, ffmpeg }
+    BinaryToolchain {
+        yt_dlp,
+        ffmpeg,
+        aria2c,
+    }
 }
 
 /// Download the latest official `yt-dlp` release into Klipbox AppData `bin/`.
@@ -348,6 +406,81 @@ where
     let version = probe_version(&target, "-version")
         .await
         .ok_or_else(|| anyhow!("Extracted ffmpeg failed version check"))?;
+
+    Ok(BinaryState::Ready {
+        path: target,
+        version,
+        source: BinarySource::Managed,
+    })
+}
+
+/// Download & extract official `aria2c` into Klipbox AppData `bin/`.
+pub async fn install_aria2c<F>(mut on_progress: F) -> Result<BinaryState>
+where
+    F: FnMut(String, f32),
+{
+    if !cfg!(target_os = "windows") {
+        return Err(anyhow!(
+            "Automatic aria2c download is currently configured for Windows. Please install aria2 via your package manager."
+        ));
+    }
+
+    let url = "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip";
+    on_progress("Connecting to aria2 GitHub Releases...".into(), 5.0);
+
+    let client = reqwest::Client::builder()
+        .user_agent("Klipbox/0.9")
+        .build()?;
+    let resp = client.get(url).send().await?.error_for_status()?;
+    let total = resp.content_length().unwrap_or(0);
+
+    let zip_path = runtime::bin_dir().join("aria2-win64.zip");
+    let mut file = tokio::fs::File::create(&zip_path).await?;
+
+    let mut downloaded: u64 = 0;
+    let mut stream = resp.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let bytes = chunk?;
+        file.write_all(&bytes).await?;
+        downloaded += bytes.len() as u64;
+        if total > 0 {
+            let pct = (downloaded as f32 / total as f32) * 75.0 + 5.0;
+            on_progress("Downloading aria2c archive...".into(), pct);
+        }
+    }
+    file.flush().await?;
+    drop(file);
+
+    on_progress("Extracting aria2c.exe...".into(), 85.0);
+    let zip_clone = zip_path.clone();
+    let bin_dir = runtime::bin_dir();
+    tokio::task::spawn_blocking(move || -> Result<()> {
+        let f = std::fs::File::open(&zip_clone).context("open aria2 zip")?;
+        let mut archive = zip::ZipArchive::new(f).context("read aria2 zip")?;
+        for i in 0..archive.len() {
+            let mut entry = archive.by_index(i)?;
+            let name = entry.name().to_string();
+            if name.ends_with("/aria2c.exe") || name == "aria2c.exe" {
+                let mut out_file = std::fs::File::create(bin_dir.join("aria2c.exe"))?;
+                std::io::copy(&mut entry, &mut out_file)?;
+                break;
+            }
+        }
+        let _ = std::fs::remove_file(&zip_clone);
+        Ok(())
+    })
+    .await??;
+
+    on_progress("Verifying aria2c...".into(), 98.0);
+    let target = runtime::bin_dir().join(aria2c_filename());
+    let version = probe_version(&target, "--version")
+        .await
+        .ok_or_else(|| anyhow!("Extracted aria2c failed version check"))?;
+
+    logger::info(
+        "Binaries",
+        format!("Installed managed aria2c v{version} at {}", target.display()),
+    );
 
     Ok(BinaryState::Ready {
         path: target,
