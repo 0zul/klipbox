@@ -305,11 +305,32 @@ pub fn render_settings(
                         .min_w_0()
                         .gap_0p5()
                         .child(
-                            div()
-                                .text_sm()
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .text_color(Palette::fg_primary())
-                                .child("Diagnostics & Log Files"),
+                            h_flex()
+                                .items_center()
+                                .gap_2()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(Palette::fg_primary())
+                                        .child("Diagnostics & Log Files"),
+                                )
+                                .child(
+                                    div()
+                                        .px_2()
+                                        .py(px(1.))
+                                        .rounded(px(5.))
+                                        .bg(Palette::bg_elevated())
+                                        .border_1()
+                                        .border_color(Palette::border_subtle())
+                                        .text_xs()
+                                        .text_color(Palette::fg_secondary())
+                                        .child(format!(
+                                            "v{} ({})",
+                                            env!("CARGO_PKG_VERSION"),
+                                            env!("KLIPBOX_GIT_HASH")
+                                        )),
+                                ),
                         )
                         .child(
                             div()
