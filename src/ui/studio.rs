@@ -1,5 +1,5 @@
 use crate::model::{
-    self, AudioFormat, MediaInfo, MediaMode, Platform, VideoContainer,
+    self, AudioFormat, LiveStatus, MediaInfo, MediaMode, Platform, VideoContainer,
 };
 use crate::theme::{Palette, platform_border, platform_tint};
 use crate::ui::{KlipboxApp, LayoutTier, NavTab};
@@ -330,17 +330,32 @@ fn render_media_preview_card(
                                         .child(info.platform.label()),
                                 ),
                         )
-                        .when(info.is_live, |el| {
+                        .when_some(info.live_status.badge_label(), |el, label| {
+                            let badge_color = match info.live_status {
+                                LiveStatus::IsLive => Palette::danger(),
+                                LiveStatus::PostLive => Palette::warning(),
+                                LiveStatus::WasLive => Palette::info(),
+                                LiveStatus::IsUpcoming => Palette::fg_secondary(),
+                                LiveStatus::NotLive => Palette::fg_muted(),
+                            };
                             el.child(
-                                div()
+                                h_flex()
+                                    .items_center()
+                                    .gap_1()
                                     .px_2()
                                     .py(px(2.))
                                     .rounded(px(5.))
-                                    .bg(Palette::danger().alpha(0.2))
-                                    .text_xs()
-                                    .font_weight(FontWeight::BOLD)
-                                    .text_color(Palette::danger())
-                                    .child("LIVE STREAM"),
+                                    .bg(badge_color.alpha(0.16))
+                                    .border_1()
+                                    .border_color(badge_color.alpha(0.38))
+                                    .child(div().size(px(5.)).rounded_full().bg(badge_color))
+                                    .child(
+                                        div()
+                                            .text_xs()
+                                            .font_weight(FontWeight::BOLD)
+                                            .text_color(badge_color)
+                                            .child(label),
+                                    ),
                             )
                         }),
                 )
@@ -356,7 +371,33 @@ fn render_media_preview_card(
                         .text_sm()
                         .text_color(Palette::fg_secondary())
                         .child(info.uploader.clone()),
-                ),
+                )
+                .when(info.live_status == LiveStatus::PostLive, |el| {
+                    el.child(
+                        h_flex()
+                            .items_center()
+                            .gap_1p5()
+                            .px_2p5()
+                            .py_1p5()
+                            .rounded(px(7.))
+                            .bg(Palette::warning().alpha(0.12))
+                            .border_1()
+                            .border_color(Palette::warning().alpha(0.32))
+                            .child(
+                                Icon::new(IconName::CircleAlert)
+                                    .xsmall()
+                                    .text_color(Palette::warning()),
+                            )
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .text_xs()
+                                    .text_color(Palette::fg_secondary())
+                                    .child("Livestream just ended (post_live) — YouTube is still processing the VOD; higher qualities or faster streams may appear shortly."),
+                            ),
+                    )
+                }),
         )
         .child(
             h_flex()
