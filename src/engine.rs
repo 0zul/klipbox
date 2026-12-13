@@ -589,10 +589,16 @@ pub async fn run_download<F>(
         args.push("m3u8:native".into());
     }
 
-    // Use 10M HTTP range chunks on YouTube to avoid single-request bandwidth throttling
+    // Use 10M HTTP range chunks on YouTube untrimmed downloads to avoid single-request throttling
     if job.platform == Platform::YouTube && !job.is_live && !is_trimmed {
         args.push("--http-chunk-size".into());
         args.push("10M".into());
+    }
+
+    // Reuse persistent HTTP/TLS connections in ffmpeg for trimmed/live HLS clips
+    if is_trimmed || job.is_live {
+        args.push("--downloader-args".into());
+        args.push("ffmpeg_i:-http_persistent 1 -multiple_requests 1".into());
     }
 
     if let Some(ffmpeg_path) = toolchain.ffmpeg.path()
@@ -615,8 +621,16 @@ pub async fn run_download<F>(
 
     match job.mode {
         MediaMode::Video => {
+            // For trimmed YouTube clips, prefer YouTube's segmented HLS (m3u8) formats first:
+            // they include `ratebypass/yes` and avoid googlevideo's single-stream DASH throttle
+            // when ffmpeg seeks into monolithic MP4s. Falls back cleanly to the standard selector.
+            let selector = if job.platform == Platform::YouTube && is_trimmed {
+                prefer_youtube_hls_selector(&job.format_selector)
+            } else {
+                job.format_selector.clone()
+            };
             args.push("-f".into());
-            args.push(job.format_selector.clone());
+            args.push(selector);
             args.push("--merge-output-format".into());
             args.push(job.video_container.ext().into());
         }
@@ -1127,6 +1141,18 @@ fn clean_metric(raw: &str) -> String {
     } else {
         s.to_string()
     }
+}
+
+fn prefer_youtube_hls_selector(base: &str) -> String {
+    if let Some(rest) = base.strip_prefix("bestvideo[height<=")
+        && let Some(end) = rest.find(']')
+    {
+        let h = &rest[..end];
+        return format!(
+            "bestvideo[height<={h}][protocol^=m3u8]+bestaudio[protocol^=m3u8]/{base}"
+        );
+    }
+    format!("bestvideo[protocol^=m3u8]+bestaudio[protocol^=m3u8]/{base}")
 }
 
 fn extract_destination_path(line: &str) -> Option<PathBuf> {
