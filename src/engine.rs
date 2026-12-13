@@ -1,7 +1,8 @@
 use crate::binaries::BinaryToolchain;
 use crate::logger;
 use crate::model::{
-    self, BrowserCookies, DownloadJob, MediaInfo, MediaMode, Platform, VideoFormatOption,
+    self, BrowserCookies, DownloadJob, LiveStatus, MediaInfo, MediaMode, Platform,
+    VideoFormatOption,
 };
 use crate::runtime;
 use anyhow::{Context, Result, anyhow};
@@ -338,6 +339,8 @@ pub async fn fetch_media_info(
     let view_count = json["view_count"].as_u64();
     let upload_date = json["upload_date"].as_str().map(format_upload_date);
     let is_live = json["is_live"].as_bool().unwrap_or(false);
+    let was_live = json["was_live"].as_bool().unwrap_or(false);
+    let live_status = LiveStatus::from_yt_dlp(json["live_status"].as_str(), is_live, was_live);
     let thumbnail_url = json["thumbnail"].as_str().map(|s| s.to_string());
 
     let platform = {
@@ -366,13 +369,13 @@ pub async fn fetch_media_info(
     logger::info(
         "Studio",
         format!(
-            "Resolved [{}] \"{}\" by {} ({} tiers, duration: {:?}s, live: {})",
+            "Resolved [{}] \"{}\" by {} ({} tiers, duration: {:?}s, status: {:?})",
             platform.label(),
             title,
             uploader,
             video_formats.len(),
             duration_secs,
-            is_live
+            live_status
         ),
     );
 
@@ -404,6 +407,7 @@ pub async fn fetch_media_info(
         thumbnail_url,
         thumbnail_path,
         is_live,
+        live_status,
         best_audio_bytes,
         video_formats,
     })
