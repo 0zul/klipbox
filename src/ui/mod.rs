@@ -531,8 +531,12 @@ impl KlipboxApp {
             None
         };
 
+        let job_id = Uuid::new_v4();
+        let staging_id = DownloadJob::staging_id(job_id);
+        let staging_dir = runtime::job_temp_dir(&staging_id);
+
         let job = DownloadJob {
-            id: Uuid::new_v4(),
+            id: job_id,
             url: info.url,
             platform: info.platform,
             title: info.title,
@@ -546,6 +550,7 @@ impl KlipboxApp {
             trim,
             duration_secs: info.duration_secs,
             output_dir: self.settings.download_dir.clone(),
+            staging_dir,
             output_path: None,
             tracked_files: Vec::new(),
             embed_thumbnail: self.settings.embed_thumbnail,
@@ -561,7 +566,6 @@ impl KlipboxApp {
             created_at: Utc::now(),
         };
 
-        let job_id = job.id;
         logger::info(
             "Queue",
             format!("Added job {} — {}", &job_id.to_string()[..8], job.title),
@@ -695,16 +699,20 @@ impl KlipboxApp {
 
         if let Some(job) = self.jobs.iter_mut().find(|j| j.id == job_id) {
             let output_dir = job.output_dir.clone();
+            let staging_dir = job.staging_dir.clone();
             let tracked = job.tracked_files.clone();
             job.status = DownloadStatus::Cancelled;
             job.speed = "—".into();
             job.eta = "—".into();
 
-            // If the job was paused (no running process to run cancel cleanup), wipe residuals now
-            if !had_running_proc && !tracked.is_empty() {
+            // If the job was paused (no running process to run cancel cleanup), wipe staging & residuals now
+            if !had_running_proc {
                 let short_id = format!("Job:{}", &job_id.to_string()[..8]);
                 runtime::rt().spawn_blocking(move || {
-                    engine::cleanup_residual_files(&output_dir, &tracked, None, &short_id);
+                    engine::cleanup_staging_dir(&staging_dir, &short_id);
+                    if !tracked.is_empty() {
+                        engine::cleanup_residual_files(&output_dir, &tracked, None, &short_id);
+                    }
                 });
             }
         }
