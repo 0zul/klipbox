@@ -340,6 +340,61 @@ pub async fn fetch_latest_yt_dlp_version() -> Result<String> {
     Ok(tag)
 }
 
+/// Queries upstream release version for `ffmpeg` (e.g. `9.1`).
+pub async fn fetch_latest_ffmpeg_version() -> Result<String> {
+    let client = reqwest::Client::builder()
+        .user_agent(format!("Klipbox/{}", env!("CARGO_PKG_VERSION")))
+        .build()?;
+    let text = client
+        .get("https://www.gyan.dev/ffmpeg/builds/release-version")
+        .send()
+        .await?
+        .error_for_status()?
+        .text()
+        .await?;
+    let ver = text.trim().to_string();
+    if ver.is_empty() {
+        return Err(anyhow!("Empty ffmpeg release-version response"));
+    }
+    Ok(ver)
+}
+
+/// Queries GitHub Releases for the latest `aria2` version and Windows x64 zip URL.
+pub async fn fetch_latest_aria2_release() -> Result<(String, Option<String>)> {
+    let client = reqwest::Client::builder()
+        .user_agent(format!("Klipbox/{}", env!("CARGO_PKG_VERSION")))
+        .build()?;
+    let bytes = client
+        .get("https://api.github.com/repos/aria2/aria2/releases/latest")
+        .send()
+        .await?
+        .error_for_status()?
+        .bytes()
+        .await?;
+    let json: serde_json::Value = serde_json::from_slice(&bytes)?;
+    let raw_tag = json["tag_name"]
+        .as_str()
+        .ok_or_else(|| anyhow!("Missing tag_name in aria2 release response"))?
+        .trim();
+    let ver = raw_tag
+        .trim_start_matches("release-")
+        .trim_start_matches('v')
+        .to_string();
+
+    let win_url = json["assets"].as_array().and_then(|assets| {
+        assets.iter().find_map(|a| {
+            let name = a["name"].as_str()?.to_lowercase();
+            if name.contains("win-64bit") && name.ends_with(".zip") {
+                a["browser_download_url"].as_str().map(|s| s.to_string())
+            } else {
+                None
+            }
+        })
+    });
+
+    Ok((ver, win_url))
+}
+
 /// Download the latest official `yt-dlp` release into Klipbox AppData `bin/`.
 pub async fn install_yt_dlp<F>(mut on_progress: F) -> Result<BinaryState>
 where
@@ -509,13 +564,20 @@ where
         return Err(anyhow!(hint));
     }
 
-    let url = "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip";
     on_progress("Connecting to aria2 GitHub Releases...".into(), 5.0);
+    let url = fetch_latest_aria2_release()
+        .await
+        .ok()
+        .and_then(|(_, u)| u)
+        .unwrap_or_else(|| {
+            "https://github.com/aria2/aria2/releases/download/release-1.37.0/aria2-1.37.0-win-64bit-build1.zip"
+                .to_string()
+        });
 
     let client = reqwest::Client::builder()
-        .user_agent("Klipbox/0.9")
+        .user_agent("Klipbox/0.18")
         .build()?;
-    let resp = client.get(url).send().await?.error_for_status()?;
+    let resp = client.get(&url).send().await?.error_for_status()?;
     let total = resp.content_length().unwrap_or(0);
 
     let zip_path = runtime::bin_dir().join("aria2-win64.zip");
