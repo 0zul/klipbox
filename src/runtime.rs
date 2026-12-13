@@ -48,6 +48,13 @@ pub fn temp_dir() -> PathBuf {
     dir
 }
 
+/// Isolated per-download staging directory under `%APPDATA%\klipbox\cache\tmp\<32-char-id>`.
+pub fn job_temp_dir(job_id_32: &str) -> PathBuf {
+    let dir = temp_dir().join(job_id_32);
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 /// Default user downloads directory (`~/Downloads/Klipbox`).
 pub fn default_download_dir() -> PathBuf {
     let base = UserDirs::new()
