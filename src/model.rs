@@ -470,6 +470,10 @@ fn default_concurrent_fragments() -> u32 {
     8
 }
 
+fn default_true() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AppSettings {
     pub download_dir: PathBuf,
@@ -482,6 +486,10 @@ pub struct AppSettings {
     pub concurrent_fragments: u32,
     #[serde(default)]
     pub cookies_browser: BrowserCookies,
+    #[serde(default = "default_true")]
+    pub auto_update_engine: bool,
+    #[serde(default = "default_true")]
+    pub auto_check_app_updates: bool,
 }
 
 impl Default for AppSettings {
@@ -495,6 +503,8 @@ impl Default for AppSettings {
             embed_metadata: true,
             concurrent_fragments: default_concurrent_fragments(),
             cookies_browser: BrowserCookies::None,
+            auto_update_engine: true,
+            auto_check_app_updates: true,
         }
     }
 }
