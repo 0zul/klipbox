@@ -11,9 +11,18 @@ mod ui;
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
+use tracing_subscriber::filter::{LevelFilter, Targets};
+use tracing_subscriber::prelude::*;
 
 fn main() {
-    tracing_subscriber::fmt().init();
+    let filter = Targets::new()
+        .with_default(LevelFilter::WARN)
+        .with_target("klipbox", LevelFilter::INFO)
+        .with_target("gpui::text_system", LevelFilter::ERROR);
+    tracing_subscriber::registry()
+        .with(tracing_subscriber::fmt::layer())
+        .with(filter)
+        .init();
     crash::install();
     logger::info(
         "App",
