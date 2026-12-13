@@ -40,7 +40,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           $ver = "${{ steps.meta.outputs.version }}"
-          Compress-Archive -Path target\release\klipbox.exe -DestinationPath "dist\Klipbox-Portable-v$ver-win-x64.zip" -CompressionLevel Optimal
+          Compress-Archive -Path @("target\release\klipbox.exe", "LICENSE") -DestinationPath "dist\Klipbox-Portable-v$ver-win-x64.zip" -CompressionLevel Optimal
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y
@@ -90,6 +90,7 @@ jobs:
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist
           cp "target/${{ matrix.target }}/release/klipbox" "$APP/Contents/MacOS/klipbox"
           chmod +x "$APP/Contents/MacOS/klipbox"
+          cp LICENSE "$APP/Contents/Resources/LICENSE"
           sed "s/{{VERSION}}/$VER/g" packaging/macos/Info.plist.template > "$APP/Contents/Info.plist"
 
           # Generate AppIcon.icns from assets/icon.png
@@ -110,6 +111,7 @@ jobs:
           STAGE="dist/dmg-stage"
           mkdir -p "$STAGE"
           cp -R "$APP" "$STAGE/"
+          cp LICENSE "$STAGE/LICENSE"
           ln -s /Applications "$STAGE/Applications"
           hdiutil create -volname "Klipbox $VER" -srcfolder "$STAGE" -ov -format UDZO \
             "dist/Klipbox-v${VER}-macos-${{ matrix.arch_label }}.dmg"
@@ -156,6 +158,7 @@ jobs:
           chmod +x "$PKG/klipbox"
           cp assets/icon.png "$PKG/klipbox.png"
           cp packaging/linux/klipbox.desktop "$PKG/klipbox.desktop"
+          cp LICENSE "$PKG/LICENSE"
           tar -C dist -czf "dist/Klipbox-v${VER}-linux-x64.tar.gz" "klipbox-v${VER}-linux-x64"
           rm -rf "$PKG"
 
