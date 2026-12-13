@@ -77,6 +77,34 @@ pub fn kill_all_active_processes() {
     }
 }
 
+/// Removes a job's isolated 32-char staging directory (`%APPDATA%\klipbox\cache\tmp\<id>`)
+/// with brief retries so Windows releases file handles after process termination.
+pub fn cleanup_staging_dir(staging_dir: &Path, log_src: &str) {
+    if !staging_dir.exists() {
+        return;
+    }
+    for _ in 0..6 {
+        match std::fs::remove_dir_all(staging_dir) {
+            Ok(()) => {
+                logger::info(
+                    log_src,
+                    format!("Removed staging directory {}", staging_dir.display()),
+                );
+                return;
+            }
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => return,
+            Err(_) => std::thread::sleep(Duration::from_millis(100)),
+        }
+    }
+    logger::warn(
+        log_src,
+        format!(
+            "Some files in staging directory could not be removed immediately: {}",
+            staging_dir.display()
+        ),
+    );
+}
+
 /// Deletes tracked destination files and any matching residual `.part`, `.ytdl`,
 /// `.temp.*`, or fragment files left behind after cancelling/deleting a job.
 pub fn cleanup_residual_files(
@@ -202,16 +230,20 @@ pub enum DownloadEvent {
     Cancelled,
 }
 
-fn build_cmd(program: &Path) -> tokio::process::Command {
-    let tmp = runtime::temp_dir();
+fn build_cmd_in_dir(program: &Path, work_dir: &Path) -> tokio::process::Command {
+    let _ = std::fs::create_dir_all(work_dir);
     let mut cmd = tokio::process::Command::new(program);
-    cmd.current_dir(&tmp)
+    cmd.current_dir(work_dir)
         .env("PYTHONUNBUFFERED", "1")
-        .env("TMP", &tmp)
-        .env("TEMP", &tmp);
+        .env("TMP", work_dir)
+        .env("TEMP", work_dir);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd
+}
+
+fn build_cmd(program: &Path) -> tokio::process::Command {
+    build_cmd_in_dir(program, &runtime::temp_dir())
 }
 
 /// Fetch full media metadata for YouTube, Twitch VODs, Kick VODs, or other supported URLs.
@@ -574,6 +606,13 @@ pub async fn run_download<F>(
         return;
     }
 
+    if let Err(err) = std::fs::create_dir_all(&job.staging_dir) {
+        let msg = format!("Failed to create staging directory: {err}");
+        logger::error(&log_src, &msg);
+        on_event(DownloadEvent::Failed(msg));
+        return;
+    }
+
     let concurrency = job.concurrent_fragments.clamp(1, 32);
     let is_trimmed = job
         .trim
@@ -651,8 +690,14 @@ pub async fn run_download<F>(
     } else {
         "%(title)s.%(ext)s"
     };
+    // Stage all .part / .ytdl / .aria2 / thumbnail / muxing files inside the job's
+    // isolated 32-char cache/tmp directory, and only move the final file to output_dir.
+    args.push("-P".into());
+    args.push(format!("temp:{}", job.staging_dir.to_string_lossy()));
+    args.push("-P".into());
+    args.push(format!("home:{}", job.output_dir.to_string_lossy()));
     args.push("-o".into());
-    args.push(job.output_dir.join(filename_tmpl).to_string_lossy().to_string());
+    args.push(filename_tmpl.into());
 
     match job.mode {
         MediaMode::Video => {
@@ -738,7 +783,7 @@ pub async fn run_download<F>(
 
     let mut tracked_files: Vec<PathBuf> = job.tracked_files.clone();
 
-    let mut cmd = build_cmd(&yt_dlp);
+    let mut cmd = build_cmd_in_dir(&yt_dlp, &job.staging_dir);
     // Prepend Klipbox managed bin dir to PATH so yt-dlp finds managed aria2c.exe seamlessly
     if let Some(aria_dir) = toolchain.aria2c.path().and_then(|p| p.parent()) {
         let mut paths = vec![aria_dir.to_path_buf()];
@@ -880,8 +925,9 @@ pub async fn run_download<F>(
         ControlSignal::Cancel => {
             // Brief settle so Windows releases file handles from terminated ffmpeg/yt-dlp children
             tokio::time::sleep(Duration::from_millis(150)).await;
+            cleanup_staging_dir(&job.staging_dir, &log_src);
             cleanup_residual_files(&job.output_dir, &tracked_files, Some(&pre_existing), &log_src);
-            logger::warn(&log_src, "Download cancelled and residual files removed.");
+            logger::warn(&log_src, "Download cancelled and staging files removed.");
             on_event(DownloadEvent::Cancelled);
             return;
         }
@@ -890,6 +936,8 @@ pub async fn run_download<F>(
 
     match status {
         Ok(s) if s.success() => {
+            // Clean up the job's temporary staging folder now that the final file is in output_dir
+            cleanup_staging_dir(&job.staging_dir, &log_src);
             logger::info(
                 &log_src,
                 format!("Completed successfully -> {:?}", final_output_path),
@@ -1272,6 +1320,20 @@ mod tests {
         assert_eq!(parsed.1, "14.50 MB/s");
         assert_eq!(parsed.2, "9s");
         assert_eq!(parsed.3, "12.0 MB / 150.0 MB");
+    }
+
+    #[test]
+    fn staging_id_is_32_chars_and_cleans_up_dir() {
+        let id = uuid::Uuid::new_v4();
+        let staging_id = DownloadJob::staging_id(id);
+        assert_eq!(staging_id.len(), 32);
+        assert!(staging_id.chars().all(|c| c.is_ascii_hexdigit()));
+
+        let tmp = std::env::temp_dir().join(format!("klipbox_stage_test_{staging_id}"));
+        std::fs::create_dir_all(&tmp).unwrap();
+        std::fs::write(tmp.join("video.mp4.part"), b"partial").unwrap();
+        cleanup_staging_dir(&tmp, "Test");
+        assert!(!tmp.exists());
     }
 }
 
