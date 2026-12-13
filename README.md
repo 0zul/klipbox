@@ -6,10 +6,10 @@
 
 **A native, GPU-accelerated YouTube Video/Audio, Twitch VOD, and Kick VOD downloader & clipper built with Rust and GPUI.**
 
-[![Version](https://img.shields.io/badge/version-0.12.0-FF6B35?style=for-the-badge)](Cargo.toml)
+[![Version](https://img.shields.io/badge/version-0.14.0-FF6B35?style=for-the-badge)](Cargo.toml)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)
 [![GPUI](https://img.shields.io/badge/UI-GPUI%20%2B%20gpui--kit-1A1E28?style=for-the-badge&labelColor=0E1015)](https://github.com/longbridge/gpui-kit)
-[![Platform](https://img.shields.io/badge/Windows-x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](#installation)
+[![Platforms](https://img.shields.io/badge/Platforms-Windows%20%7C%20macOS%20%7C%20Linux-0078D6?style=for-the-badge)](#installation)
 
 [![YouTube](https://img.shields.io/badge/YouTube-Video%20%26%20Audio-FF2E4C?style=flat-square&logo=youtube&logoColor=white)](#features)
 [![Twitch](https://img.shields.io/badge/Twitch-VODs%20%26%20Clips-9146FF?style=flat-square&logo=twitch&logoColor=white)](#features)
@@ -63,20 +63,29 @@ Paste any **YouTube**, **Twitch VOD**, or **Kick VOD** link to inspect quality t
 
 ## Installation
 
+Download the latest release for your OS from the **GitHub Releases** page:
+
 ### Windows (x64)
+- **Installer (Recommended)**: `Klipbox-Setup-v<version>-x64.exe` — per-user install (no admin/UAC required) with Start Menu & optional Desktop shortcuts and clean uninstaller.
+- **Portable**: `Klipbox-Portable-v<version>-win-x64.zip` — extract and run `klipbox.exe` directly.
+- *First launch*: If Windows SmartScreen appears on an unsigned build, click **More info → Run anyway**.
 
-Download the latest release from the Releases page:
+### macOS (Apple Silicon & Intel)
+- Download `Klipbox-v<version>-macos-arm64.dmg` (Apple Silicon) or `Klipbox-v<version>-macos-x64.dmg` (Intel) and drag **Klipbox.app** into **Applications**.
+- *First launch (unsigned build)*: macOS Gatekeeper blocks unsigned web downloads by default. Clear the quarantine flag once in Terminal:
+  ```bash
+  xattr -cr /Applications/Klipbox.app
+  ```
+  Or attempt to open Klipbox, then go to **System Settings → Privacy & Security → Open Anyway**.
+- *(Optional turbo mode)*: `brew install aria2` for 16-connection full YouTube video downloads.
 
-- **Installer (Recommended)**: `Klipbox-Setup-v0.12.0-x64.exe` — per-user install (no admin/UAC required) with Start Menu & optional Desktop shortcuts and clean uninstaller.
-- **Portable**: `Klipbox-Portable-v0.12.0-x64.zip` — extract and run `klipbox.exe` directly.
-
-> [!NOTE]
-> **First Launch on Windows (SmartScreen)**
-> Because Klipbox is an independent unsigned build, Windows SmartScreen may display *"Windows protected your PC"* on first launch. Click **More info → Run anyway** to start Klipbox.
+### Linux (x64 — Wayland / X11)
+- Download `Klipbox-v<version>-linux-x64.tar.gz`, extract it, and run `./klipbox`.
+- Optionally copy `klipbox.desktop` to `~/.local/share/applications/` and `klipbox.png` to `~/.local/share/icons/hicolor/256x256/apps/klipbox.png`.
 
 > [!TIP]
 > **Engine Setup**
-> On first launch, Klipbox automatically detects `yt-dlp`, `ffmpeg`, and `aria2c` on your system. If any are missing, open **Settings → Auto-Managed Engine Binaries** and click **Install Managed** to download them automatically into `%APPDATA%\klipbox\bin\`.
+> On first launch, Klipbox automatically detects `yt-dlp`, `ffmpeg`, and `aria2c` on your system (including Homebrew paths on macOS). If `yt-dlp` or `ffmpeg` are missing, open **Settings → Auto-Managed Engine Binaries** and click **Install Managed** to download them automatically into Klipbox's data directory.
 
 ---
 
