@@ -79,6 +79,7 @@ pub struct KlipboxApp {
 
     // VOD Trimmer state
     pub trim_enabled: bool,
+    pub trim_exact_cut: bool,
     pub trim_start_input: Entity<InputState>,
     pub trim_end_input: Entity<InputState>,
 
@@ -171,6 +172,7 @@ impl KlipboxApp {
             media_info: None,
             selected_format_idx: 0,
             trim_enabled: false,
+            trim_exact_cut: false,
             trim_start_input,
             trim_end_input,
             download_dir_input,
@@ -401,6 +403,7 @@ impl KlipboxApp {
             enabled: self.trim_enabled,
             start_secs: start,
             end_secs: end.max(start),
+            exact_cut: self.trim_exact_cut,
         }
     }
 
