@@ -57,6 +57,13 @@ pub fn logs_dir() -> PathBuf {
     dir
 }
 
+/// Dedicated crash dumps directory (`%APPDATA%\klipbox\Klipbox\data\crashes`).
+pub fn crashes_dir() -> PathBuf {
+    let dir = app_data_dir().join("crashes");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 pub fn settings_path() -> PathBuf {
     app_data_dir().join("settings.json")
 }
