@@ -1,6 +1,7 @@
 use crate::binaries::BinaryState;
 use crate::crash;
 use crate::logger;
+use crate::model::BrowserCookies;
 use crate::runtime;
 use crate::theme::Palette;
 use crate::ui::{KlipboxApp, LayoutTier};
@@ -218,6 +219,72 @@ pub fn render_settings(
                         })
                         .child(format!("{n}x"))
                 }))),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .pt_2()
+                .border_t_1()
+                .border_color(Palette::border_subtle())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Palette::fg_primary())
+                                .child("Browser Cookies (Auth)"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child("Bypass YouTube bot checks & unlock subscriber-only Twitch VODs"),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .children(BrowserCookies::ALL.into_iter().map(|browser| {
+                            let selected = app.settings.cookies_browser == browser;
+                            div()
+                                .id(SharedString::from(format!("cookie-{}", browser.label())))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.settings.cookies_browser = browser;
+                                    this.settings.save();
+                                    cx.notify();
+                                }))
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(6.))
+                                .border_1()
+                                .bg(if selected {
+                                    Palette::accent().alpha(0.16)
+                                } else {
+                                    Palette::bg_elevated()
+                                })
+                                .border_color(if selected {
+                                    Palette::accent()
+                                } else {
+                                    Palette::border()
+                                })
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if selected {
+                                    Palette::accent()
+                                } else {
+                                    Palette::fg_secondary()
+                                })
+                                .child(browser.label())
+                        })),
+                ),
         );
 
     let logs_card = v_flex()
