@@ -45,7 +45,7 @@ jobs:
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y
           }
-          & $iscc "/DMyAppVersion=$ver" installer\klipbox.iss
+          & $iscc "/DMyAppVersion=$ver" packaging\windows\klipbox.iss
 
       - uses: actions/upload-artifact@v4
         with:
