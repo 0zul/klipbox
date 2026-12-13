@@ -40,6 +40,14 @@ pub fn thumbs_dir() -> PathBuf {
     dir
 }
 
+/// Writable temporary working directory for `yt-dlp` / `ffmpeg` subprocesses
+/// (prevents `Permission denied` when Klipbox is launched with CWD = `C:\Windows\system32`).
+pub fn temp_dir() -> PathBuf {
+    let dir = app_data_dir().join("cache").join("tmp");
+    let _ = std::fs::create_dir_all(&dir);
+    dir
+}
+
 /// Default user downloads directory (`~/Downloads/Klipbox`).
 pub fn default_download_dir() -> PathBuf {
     let base = UserDirs::new()
