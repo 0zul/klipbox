@@ -1,4 +1,5 @@
 use crate::binaries::BinaryState;
+use crate::crash;
 use crate::logger;
 use crate::runtime;
 use crate::theme::Palette;
@@ -208,46 +209,63 @@ pub fn render_settings(
                 }))),
         );
 
-    let logs_card = h_flex()
-        .items_center()
-        .justify_between()
-        .gap_4()
+    let logs_card = v_flex()
+        .gap_3()
         .p_4()
         .rounded(px(12.))
         .bg(Palette::bg_surface())
         .border_1()
         .border_color(Palette::border())
         .child(
-            v_flex()
-                .flex_1()
-                .min_w_0()
-                .gap_0p5()
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_4()
                 .child(
-                    div()
-                        .text_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(Palette::fg_primary())
-                        .child("Diagnostics & Log Files"),
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::fg_primary())
+                                .child("Diagnostics & Log Files"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .truncate()
+                                .child(format!(
+                                    "Per-session logs (25 MB max) in {}",
+                                    logger::logs_dir().to_string_lossy()
+                                )),
+                        ),
                 )
                 .child(
-                    div()
-                        .text_xs()
-                        .text_color(Palette::fg_muted())
-                        .truncate()
-                        .child(format!(
-                            "Step-by-step logs are saved to {}",
-                            logger::logs_dir().to_string_lossy()
-                        )),
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("settings-open-logs-folder")
+                                .small()
+                                .icon(IconName::FolderOpen)
+                                .label("Open Logs Folder")
+                                .on_click(|_, _, _| {
+                                    KlipboxApp::open_in_explorer(&logger::logs_dir());
+                                }),
+                        )
+                        .child(
+                            Button::new("settings-open-crashes-folder")
+                                .small()
+                                .icon(IconName::FolderOpen)
+                                .label("Crash Dumps")
+                                .on_click(|_, _, _| {
+                                    KlipboxApp::open_in_explorer(&crash::crashes_dir());
+                                }),
+                        ),
                 ),
-        )
-        .child(
-            Button::new("settings-open-logs-folder")
-                .small()
-                .icon(IconName::FolderOpen)
-                .label("Open Logs Folder")
-                .on_click(|_, _, _| {
-                    KlipboxApp::open_in_explorer(&logger::logs_dir());
-                }),
         );
 
     let binaries_card = v_flex()
