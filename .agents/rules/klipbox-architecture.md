@@ -13,7 +13,7 @@ description: Core UI, theming, logging, engine, and process-hygiene guardrails f
   - Always set `.min_w_0()` on `flex_1()` children and `.overflow_x_hidden()` on vertical scroll containers so text wraps cleanly and never pushes cards off-screen.
 
 ## Logging & Release Hygiene
-- **File-Only Logging**: Write step-by-step logs strictly to `%APPDATA%\klipbox\Klipbox\data\logs\klipbox.log` (`src/logger.rs`). **Never** display raw logs in the app UI.
+- **File-Only Logging**: Write per-session timestamped logs strictly to `%APPDATA%\klipbox\logs\klipbox_YYYY-MM-DD_HH-MM-SS.log` (`src/logger.rs`, 25 MB folder cap). **Never** display raw logs in the app UI.
 - **Settings Access**: Keep the **Open Logs Folder** button in Settings for diagnostics.
 - **Release Privacy**: Keep raw `yt-dlp` command lines (`CMD: ...`) strictly behind `#[cfg(debug_assertions)]`. Release builds (`#[cfg(not(debug_assertions))]`) must only log human-readable summaries.
 
