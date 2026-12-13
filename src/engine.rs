@@ -203,8 +203,12 @@ pub enum DownloadEvent {
 }
 
 fn build_cmd(program: &Path) -> tokio::process::Command {
+    let tmp = runtime::temp_dir();
     let mut cmd = tokio::process::Command::new(program);
-    cmd.env("PYTHONUNBUFFERED", "1");
+    cmd.current_dir(&tmp)
+        .env("PYTHONUNBUFFERED", "1")
+        .env("TMP", &tmp)
+        .env("TEMP", &tmp);
     #[cfg(target_os = "windows")]
     cmd.creation_flags(CREATE_NO_WINDOW);
     cmd
