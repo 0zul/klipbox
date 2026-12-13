@@ -53,6 +53,16 @@ pub fn render_settings(
                                 .child(Input::new(&app.download_dir_input)),
                         )
                         .child(
+                            Button::new("settings-browse-dir")
+                                .small()
+                                .icon(IconName::FolderOpen)
+                                .label("Browse")
+                                .tooltip("Select download folder")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.pick_download_dir(window, cx);
+                                })),
+                        )
+                        .child(
                             Button::new("settings-save-dir")
                                 .primary()
                                 .small()
@@ -64,9 +74,10 @@ pub fn render_settings(
                         )
                         .child(
                             Button::new("settings-open-dir")
+                                .ghost()
                                 .small()
-                                .icon(IconName::FolderOpen)
-                                .label("Open")
+                                .icon(IconName::ExternalLink)
+                                .tooltip("Open folder in Explorer")
                                 .on_click(cx.listener(|this, _, _, _| {
                                     KlipboxApp::open_in_explorer(&this.settings.download_dir);
                                 })),
