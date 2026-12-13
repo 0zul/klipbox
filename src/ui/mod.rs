@@ -95,6 +95,7 @@ pub struct KlipboxApp {
     pub jobs: Vec<DownloadJob>,
     pub control_senders: HashMap<Uuid, watch::Sender<ControlSignal>>,
     pub history: Vec<HistoryEntry>,
+    last_queue_save: std::time::Instant,
 
     // Updates & transient status banner
     pub app_update: AppUpdateState,
@@ -182,6 +183,19 @@ impl KlipboxApp {
             },
         ));
 
+        subscriptions.push(cx.on_app_quit(|this, _cx| {
+            let mut snapshot = this.jobs.clone();
+            for job in &mut snapshot {
+                if job.status.is_running() {
+                    job.status = DownloadStatus::Paused;
+                    job.speed = "Paused".into();
+                    job.eta = "—".into();
+                }
+            }
+            model::save_queue(&snapshot);
+            async {}
+        }));
+
         let app = Self {
             active_tab: NavTab::Studio,
             media_mode: settings.default_mode,
@@ -204,6 +218,7 @@ impl KlipboxApp {
             jobs,
             control_senders: HashMap::new(),
             history,
+            last_queue_save: std::time::Instant::now(),
             app_update: AppUpdateState::Idle,
             engine_update_checking: false,
             status_banner: None,
@@ -878,6 +893,7 @@ impl KlipboxApp {
         };
         job.eta = "—".into();
         let job_clone = job.clone();
+        self.persist_queue();
 
         let (control_tx, control_rx) = watch::channel(ControlSignal::Running);
         self.control_senders.insert(job_id, control_tx);
@@ -895,11 +911,15 @@ impl KlipboxApp {
         cx.spawn(async move |this, cx| {
             while let Some(evt) = evt_rx.recv().await {
                 let _ = this.update(cx, |this, cx| {
+                    let mut persist_immediate = false;
+                    let mut persist_throttled = false;
+
                     if let Some(job) = this.jobs.iter_mut().find(|j| j.id == job_id) {
                         match evt {
                             DownloadEvent::TrackedFile(path) => {
                                 if !job.tracked_files.contains(&path) {
                                     job.tracked_files.push(path);
+                                    persist_immediate = true;
                                 }
                             }
                             DownloadEvent::Progress {
@@ -913,19 +933,21 @@ impl KlipboxApp {
                                 job.speed = speed;
                                 job.eta = eta;
                                 job.total_size = total_size;
+                                persist_throttled = true;
                             }
                             DownloadEvent::PostProcessing => {
                                 job.status = DownloadStatus::PostProcessing;
                                 job.progress = 99.0;
                                 job.speed = "Processing".into();
                                 job.eta = "Almost done".into();
+                                persist_immediate = true;
                             }
                             DownloadEvent::Paused => {
                                 job.status = DownloadStatus::Paused;
                                 job.speed = "Paused".into();
                                 job.eta = "—".into();
                                 this.control_senders.remove(&job_id);
-                                model::save_queue(&this.jobs);
+                                persist_immediate = true;
                             }
                             DownloadEvent::Completed { output_path } => {
                                 job.status = DownloadStatus::Completed;
@@ -937,29 +959,46 @@ impl KlipboxApp {
                                 this.history.insert(0, entry);
                                 model::save_history(&this.history);
                                 this.control_senders.remove(&job_id);
-                                model::save_queue(&this.jobs);
+                                persist_immediate = true;
                             }
                             DownloadEvent::Failed(msg) => {
                                 job.status = DownloadStatus::Failed(msg);
                                 job.speed = "—".into();
                                 job.eta = "—".into();
                                 this.control_senders.remove(&job_id);
-                                model::save_queue(&this.jobs);
+                                persist_immediate = true;
                             }
                             DownloadEvent::Cancelled => {
                                 job.status = DownloadStatus::Cancelled;
                                 job.speed = "—".into();
                                 job.eta = "—".into();
                                 this.control_senders.remove(&job_id);
-                                model::save_queue(&this.jobs);
+                                persist_immediate = true;
                             }
                         }
+                    }
+
+                    if persist_immediate {
+                        this.persist_queue();
+                    } else if persist_throttled {
+                        this.persist_queue_throttled();
                     }
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    fn persist_queue(&mut self) {
+        model::save_queue(&self.jobs);
+        self.last_queue_save = std::time::Instant::now();
+    }
+
+    fn persist_queue_throttled(&mut self) {
+        if self.last_queue_save.elapsed() >= std::time::Duration::from_secs(2) {
+            self.persist_queue();
+        }
     }
 
     pub fn pause_job(&mut self, job_id: Uuid, cx: &mut Context<Self>) {
