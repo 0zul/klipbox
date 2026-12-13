@@ -33,8 +33,12 @@ try {
     # 2. Windows Setup Installer via Inno Setup 6
     $iscc = Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source
     if (-not $iscc) {
-        $defaultIscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
-        if (Test-Path $defaultIscc) { $iscc = $defaultIscc }
+        $candidates = @(
+            (Join-Path $env:LOCALAPPDATA "Programs\Inno Setup 6\ISCC.exe"),
+            "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
+            "C:\Program Files\Inno Setup 6\ISCC.exe"
+        )
+        $iscc = $candidates | Where-Object { Test-Path $_ } | Select-Object -First 1
     }
 
     if ($iscc) {
