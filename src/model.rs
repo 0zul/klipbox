@@ -282,7 +282,43 @@ impl TrimRange {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum VerticalExport {
+    #[default]
+    Off,
+    CenterCrop,
+    BlurFit,
+}
+
+impl VerticalExport {
+    pub const ALL: [VerticalExport; 3] = [
+        VerticalExport::Off,
+        VerticalExport::CenterCrop,
+        VerticalExport::BlurFit,
+    ];
+
+    pub fn label(&self) -> &'static str {
+        match self {
+            VerticalExport::Off => "Original",
+            VerticalExport::CenterCrop => "9:16 Crop",
+            VerticalExport::BlurFit => "9:16 Blur Fit",
+        }
+    }
+
+    pub fn description(&self) -> &'static str {
+        match self {
+            VerticalExport::Off => "Keep source aspect ratio",
+            VerticalExport::CenterCrop => "Center-cropped 1080×1920",
+            VerticalExport::BlurFit => "Full frame + blurred backdrop",
+        }
+    }
+
+    pub fn is_enabled(&self) -> bool {
+        *self != VerticalExport::Off
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadStatus {
     Queued,
     Downloading,
@@ -324,7 +360,7 @@ impl DownloadStatus {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub struct DownloadJob {
     pub id: Uuid,
@@ -343,11 +379,17 @@ pub struct DownloadJob {
     pub output_dir: PathBuf,
     pub staging_dir: PathBuf,
     pub output_path: Option<PathBuf>,
+    #[serde(default)]
     pub tracked_files: Vec<PathBuf>,
     pub embed_thumbnail: bool,
     pub embed_metadata: bool,
+    #[serde(default = "default_concurrent_fragments")]
     pub concurrent_fragments: u32,
+    #[serde(default)]
     pub cookies_browser: BrowserCookies,
+    #[serde(default)]
+    pub vertical_export: VerticalExport,
+    #[serde(default)]
     pub is_live: bool,
     pub progress: f32,
     pub speed: String,
@@ -365,7 +407,18 @@ impl DownloadJob {
 
     pub fn format_badge(&self) -> String {
         match self.mode {
-            MediaMode::Video => format!("{} · {}", self.quality_label, self.video_container.label()),
+            MediaMode::Video => {
+                if self.vertical_export.is_enabled() {
+                    format!(
+                        "{} · {} · {}",
+                        self.quality_label,
+                        self.video_container.label(),
+                        self.vertical_export.label()
+                    )
+                } else {
+                    format!("{} · {}", self.quality_label, self.video_container.label())
+                }
+            }
             MediaMode::Audio => format!("Audio · {}", self.audio_format.label()),
         }
     }
@@ -478,6 +531,34 @@ pub fn load_history() -> Vec<HistoryEntry> {
 pub fn save_history(entries: &[HistoryEntry]) {
     let path = runtime::history_path();
     if let Ok(json) = serde_json::to_string_pretty(entries) {
+        let _ = std::fs::write(path, json);
+    }
+}
+
+/// Loads persisted download queue jobs from `%APPDATA%\klipbox\queue.json`.
+/// Any jobs that were actively running when the app closed are normalized to
+/// `Paused` so the user can resume them cleanly from their staging folders.
+pub fn load_queue() -> Vec<DownloadJob> {
+    let path = runtime::queue_path();
+    let Ok(raw) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let Ok(mut jobs) = serde_json::from_str::<Vec<DownloadJob>>(&raw) else {
+        return Vec::new();
+    };
+    for job in &mut jobs {
+        if job.status.is_running() {
+            job.status = DownloadStatus::Paused;
+            job.speed = "Paused".into();
+            job.eta = "—".into();
+        }
+    }
+    jobs
+}
+
+pub fn save_queue(jobs: &[DownloadJob]) {
+    let path = runtime::queue_path();
+    if let Ok(json) = serde_json::to_string_pretty(jobs) {
         let _ = std::fs::write(path, json);
     }
 }
