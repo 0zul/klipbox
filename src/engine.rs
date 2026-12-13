@@ -1,6 +1,8 @@
 use crate::binaries::BinaryToolchain;
 use crate::logger;
-use crate::model::{self, DownloadJob, MediaInfo, MediaMode, Platform, VideoFormatOption};
+use crate::model::{
+    self, BrowserCookies, DownloadJob, MediaInfo, MediaMode, Platform, VideoFormatOption,
+};
 use crate::runtime;
 use anyhow::{Context, Result, anyhow};
 use serde_json::Value;
@@ -209,7 +211,11 @@ fn build_cmd(program: &Path) -> tokio::process::Command {
 }
 
 /// Fetch full media metadata for YouTube, Twitch VODs, Kick VODs, or other supported URLs.
-pub async fn fetch_media_info(url: String, toolchain: BinaryToolchain) -> Result<MediaInfo> {
+pub async fn fetch_media_info(
+    url: String,
+    toolchain: BinaryToolchain,
+    cookies_browser: BrowserCookies,
+) -> Result<MediaInfo> {
     let yt_dlp = toolchain
         .yt_dlp
         .path()
@@ -224,8 +230,11 @@ pub async fn fetch_media_info(url: String, toolchain: BinaryToolchain) -> Result
         "--no-playlist",
         "--no-warnings",
         "--skip-download",
-        &url,
     ]);
+    if let Some(browser) = cookies_browser.yt_dlp_arg() {
+        cmd.args(["--cookies-from-browser", browser]);
+    }
+    cmd.arg(&url);
 
     if let Some(ffmpeg_path) = toolchain.ffmpeg.path()
         && let Some(parent) = ffmpeg_path.parent()
@@ -256,6 +265,11 @@ pub async fn fetch_media_info(url: String, toolchain: BinaryToolchain) -> Result
             .trim()
             .to_string();
         logger::error("Studio", format!("Metadata analysis failed: {msg}"));
+        if msg.contains("Sign in to confirm") || msg.contains("not a bot") {
+            return Err(anyhow!(
+                "YouTube bot check triggered. Select your browser in Settings → Browser Cookies (Chrome/Edge/Firefox/Brave) and try again."
+            ));
+        }
         return Err(anyhow!(msg));
     }
 
@@ -613,6 +627,11 @@ pub async fn run_download<F>(
         args.push("ffmpeg_i:-http_persistent 1 -multiple_requests 1".into());
     }
 
+    if let Some(browser) = job.cookies_browser.yt_dlp_arg() {
+        args.push("--cookies-from-browser".into());
+        args.push(browser.into());
+    }
+
     if let Some(ffmpeg_path) = toolchain.ffmpeg.path()
         && let Some(parent) = ffmpeg_path.parent()
     {
@@ -876,13 +895,21 @@ pub async fn run_download<F>(
             });
         }
         Ok(s) => {
-            let msg = recent_errors
+            let raw_msg = recent_errors
                 .into_iter()
                 .rev()
                 .find(|l| !l.trim().is_empty())
                 .unwrap_or_else(|| format!("yt-dlp exited with code {:?}", s.code()));
-            logger::error(&log_src, format!("Download failed: {msg}"));
-            on_event(DownloadEvent::Failed(msg));
+            logger::error(&log_src, format!("Download failed: {raw_msg}"));
+            let display_msg = if raw_msg.contains("Sign in to confirm")
+                || raw_msg.contains("not a bot")
+            {
+                "YouTube requires sign-in cookies — select your browser in Settings → Browser Cookies."
+                    .to_string()
+            } else {
+                raw_msg
+            };
+            on_event(DownloadEvent::Failed(display_msg));
         }
         Err(err) => {
             let msg = format!("Process wait error: {err}");
