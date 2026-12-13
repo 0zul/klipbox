@@ -396,11 +396,12 @@ impl KlipboxApp {
         cx.notify();
 
         let toolchain = self.toolchain.clone();
+        let cookies_browser = self.settings.cookies_browser;
         let window_handle = window.window_handle();
 
         cx.spawn(async move |this, cx| {
             let result = runtime::rt()
-                .spawn(engine::fetch_media_info(url, toolchain))
+                .spawn(engine::fetch_media_info(url, toolchain, cookies_browser))
                 .await;
 
             let _ = window_handle.update(cx, |_, window, cx| {
@@ -548,6 +549,7 @@ impl KlipboxApp {
             embed_thumbnail: self.settings.embed_thumbnail,
             embed_metadata: self.settings.embed_metadata,
             concurrent_fragments: self.settings.concurrent_fragments,
+            cookies_browser: self.settings.cookies_browser,
             is_live: info.is_live,
             progress: 0.0,
             speed: "—".into(),
