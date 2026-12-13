@@ -1,4 +1,4 @@
-use directories::{ProjectDirs, UserDirs};
+use directories::{BaseDirs, UserDirs};
 use std::path::PathBuf;
 use std::sync::OnceLock;
 use tokio::runtime::Runtime;
@@ -19,8 +19,8 @@ pub fn rt() -> &'static Runtime {
 
 /// Root AppData directory for Klipbox (`%APPDATA%\klipbox` on Windows).
 pub fn app_data_dir() -> PathBuf {
-    let dir = ProjectDirs::from("com", "klipbox", "Klipbox")
-        .map(|p| p.data_dir().to_path_buf())
+    let dir = BaseDirs::new()
+        .map(|b| b.data_dir().join("klipbox"))
         .unwrap_or_else(|| PathBuf::from(".klipbox"));
     let _ = std::fs::create_dir_all(&dir);
     dir
@@ -50,14 +50,14 @@ pub fn default_download_dir() -> PathBuf {
     dir
 }
 
-/// Dedicated logs directory (`%APPDATA%\klipbox\Klipbox\data\logs`).
+/// Dedicated logs directory (`%APPDATA%\klipbox\logs`).
 pub fn logs_dir() -> PathBuf {
     let dir = app_data_dir().join("logs");
     let _ = std::fs::create_dir_all(&dir);
     dir
 }
 
-/// Dedicated crash dumps directory (`%APPDATA%\klipbox\Klipbox\data\crashes`).
+/// Dedicated crash dumps directory (`%APPDATA%\klipbox\crashes`).
 pub fn crashes_dir() -> PathBuf {
     let dir = app_data_dir().join("crashes");
     let _ = std::fs::create_dir_all(&dir);
