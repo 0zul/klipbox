@@ -24,6 +24,8 @@ use std::path::PathBuf;
 use tokio::sync::watch;
 use uuid::Uuid;
 
+const KLIPBOX_LOGO_SVG: &[u8] = br#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 7H6a3 3 0 0 0-3 3v8a3 3 0 0 0 3 3h12a3 3 0 0 0 3-3v-8a3 3 0 0 0-3-3h-2"/><polygon points="10,4 16,8 10,12" fill="currentColor" stroke="none"/><path d="M9 14.5l3 3 3-3"/></svg>"#;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavTab {
     Studio,
@@ -822,16 +824,19 @@ impl KlipboxApp {
                         .gap_2()
                         .child(
                             div()
-                                .size(px(18.))
+                                .size(px(20.))
                                 .rounded(px(5.))
-                                .bg(Palette::accent())
+                                .bg(Palette::bg_elevated())
+                                .border_1()
+                                .border_color(Palette::border_strong())
                                 .flex()
                                 .items_center()
                                 .justify_center()
                                 .child(
-                                    Icon::new(IconName::Zap)
-                                        .xsmall()
-                                        .text_color(Palette::accent_fg()),
+                                    Icon::default()
+                                        .data(KLIPBOX_LOGO_SVG)
+                                        .size(px(14.))
+                                        .text_color(Palette::accent()),
                                 ),
                         )
                         .child(
