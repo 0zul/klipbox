@@ -251,64 +251,126 @@ impl KlipboxApp {
         .detach();
     }
 
-    /// Checks latest `yt-dlp` release and auto-updates managed `yt-dlp` when newer.
-    /// When `silent` is true (startup), avoids noisy banners if already up to date or offline.
+    /// Checks latest `yt-dlp`, `ffmpeg`, and `aria2c` releases concurrently and
+    /// auto-updates Klipbox-managed binaries when newer versions are available.
     pub fn check_and_update_engine(&mut self, silent: bool, cx: &mut Context<Self>) {
         if self.engine_update_checking {
             return;
         }
         self.engine_update_checking = true;
-        let current_ver = self.toolchain.yt_dlp.version().map(|s| s.to_string());
-        let is_managed = self.toolchain.yt_dlp.is_managed();
-        let is_missing = matches!(self.toolchain.yt_dlp, BinaryState::Missing);
+
+        let yt_ver = self.toolchain.yt_dlp.version().map(|s| s.to_string());
+        let yt_managed = self.toolchain.yt_dlp.is_managed();
+        let yt_missing = matches!(self.toolchain.yt_dlp, BinaryState::Missing);
+
+        let ff_ver = self.toolchain.ffmpeg.version().map(|s| s.to_string());
+        let ff_managed = self.toolchain.ffmpeg.is_managed();
+
+        let aria_ver = self.toolchain.aria2c.version().map(|s| s.to_string());
+        let aria_managed = self.toolchain.aria2c.is_managed();
+
         cx.notify();
 
         cx.spawn(async move |this, cx| {
-            let latest_res = runtime::rt()
-                .spawn(binaries::fetch_latest_yt_dlp_version())
-                .await;
+            let (yt_res, ff_res, aria_res) = runtime::rt()
+                .spawn(async {
+                    tokio::join!(
+                        binaries::fetch_latest_yt_dlp_version(),
+                        binaries::fetch_latest_ffmpeg_version(),
+                        binaries::fetch_latest_aria2_release(),
+                    )
+                })
+                .await
+                .unwrap_or_else(|e| {
+                    (
+                        Err(anyhow::anyhow!(e.to_string())),
+                        Err(anyhow::anyhow!(e.to_string())),
+                        Err(anyhow::anyhow!(e.to_string())),
+                    )
+                });
 
             let _ = this.update(cx, |this, cx| {
                 this.engine_update_checking = false;
-                match latest_res {
-                    Ok(Ok(latest)) => {
-                        let needs_update = match &current_ver {
+                let mut updating: Vec<&'static str> = Vec::new();
+                let mut status_parts: Vec<String> = Vec::new();
+
+                // 1. yt-dlp
+                match yt_res {
+                    Ok(latest) => {
+                        let newer = match &yt_ver {
                             Some(cur) => updater::is_semver_newer(&latest, cur),
-                            None => is_missing,
+                            None => yt_missing,
                         };
-                        if needs_update && (is_managed || is_missing || !silent) {
+                        if newer && (yt_managed || yt_missing || !silent) {
                             logger::info(
                                 "Binaries",
-                                format!(
-                                    "Newer yt-dlp v{latest} available (current: {:?}); updating managed binary...",
-                                    current_ver
-                                ),
+                                format!("Updating yt-dlp ({:?} -> v{latest})", yt_ver),
                             );
                             this.install_yt_dlp(cx);
-                        } else if needs_update && !is_managed {
+                            updating.push("yt-dlp");
+                        } else {
+                            status_parts.push(format!("yt-dlp v{latest}"));
+                        }
+                    }
+                    Err(err) => logger::warn("Binaries", format!("yt-dlp update check failed: {err}")),
+                }
+
+                // 2. ffmpeg
+                match ff_res {
+                    Ok(latest) => {
+                        let newer = ff_ver
+                            .as_deref()
+                            .is_some_and(|cur| updater::is_semver_newer(&latest, cur));
+                        if newer && (ff_managed || !silent) {
                             logger::info(
                                 "Binaries",
-                                format!(
-                                    "Newer yt-dlp v{latest} available (System PATH is {:?}).",
-                                    current_ver
-                                ),
+                                format!("Updating ffmpeg ({:?} -> v{latest})", ff_ver),
                             );
-                        } else if !silent {
-                            this.status_banner = Some((
-                                format!("Engine binaries are up to date (yt-dlp v{latest})."),
-                                false,
-                            ));
+                            this.install_ffmpeg(cx);
+                            updating.push("ffmpeg");
+                        } else {
+                            status_parts.push(format!("ffmpeg v{latest}"));
                         }
                     }
-                    Ok(Err(err)) => {
-                        logger::warn("Binaries", format!("Engine update check skipped: {err}"));
-                        if !silent {
-                            this.status_banner =
-                                Some((format!("Could not check engine updates: {err}"), true));
+                    Err(err) => logger::warn("Binaries", format!("ffmpeg update check failed: {err}")),
+                }
+
+                // 3. aria2c (only auto-update if already installed)
+                match aria_res {
+                    Ok((latest, _)) => {
+                        let newer = aria_ver
+                            .as_deref()
+                            .is_some_and(|cur| updater::is_semver_newer(&latest, cur));
+                        if newer && (aria_managed || (!silent && aria_ver.is_some())) {
+                            logger::info(
+                                "Binaries",
+                                format!("Updating aria2c ({:?} -> v{latest})", aria_ver),
+                            );
+                            this.install_aria2c(cx);
+                            updating.push("aria2c");
+                        } else if aria_ver.is_some() {
+                            status_parts.push(format!("aria2c v{latest}"));
                         }
                     }
-                    Err(err) => {
-                        logger::warn("Binaries", format!("Engine update task error: {err}"));
+                    Err(err) => logger::warn("Binaries", format!("aria2c update check failed: {err}")),
+                }
+
+                if !silent {
+                    if !updating.is_empty() {
+                        this.status_banner = Some((
+                            format!("Updating engine binaries: {}...", updating.join(", ")),
+                            false,
+                        ));
+                    } else if !status_parts.is_empty() {
+                        this.status_banner = Some((
+                            format!("Engine binaries are up to date ({}).", status_parts.join(" · ")),
+                            false,
+                        ));
+                    } else {
+                        this.status_banner = Some((
+                            "Could not reach update servers. Check your internet connection.".into(),
+                            true,
+                        ));
                     }
                 }
                 cx.notify();
