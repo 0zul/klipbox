@@ -842,6 +842,7 @@ impl KlipboxApp {
                 VerticalExport::Off
             },
             is_live: info.is_live,
+            live_status: info.live_status,
             progress: 0.0,
             speed: "—".into(),
             eta: "—".into(),
