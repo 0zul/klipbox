@@ -391,6 +391,8 @@ pub struct DownloadJob {
     pub vertical_export: VerticalExport,
     #[serde(default)]
     pub is_live: bool,
+    #[serde(default)]
+    pub live_status: LiveStatus,
     pub progress: f32,
     pub speed: String,
     pub eta: String,
