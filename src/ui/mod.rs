@@ -312,6 +312,54 @@ impl KlipboxApp {
         .detach();
     }
 
+    pub fn install_aria2c(&mut self, cx: &mut Context<Self>) {
+        self.toolchain.aria2c = BinaryState::Installing {
+            stage: "Starting download...".into(),
+            progress: 2.0,
+        };
+        cx.notify();
+
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<(String, f32)>();
+        let handle = runtime::rt().spawn(async move {
+            binaries::install_aria2c(move |stage, progress| {
+                let _ = tx.send((stage, progress));
+            })
+            .await
+        });
+
+        cx.spawn(async move |this, cx| {
+            while let Some((stage, progress)) = rx.recv().await {
+                let _ = this.update(cx, |this, cx| {
+                    this.toolchain.aria2c = BinaryState::Installing { stage, progress };
+                    cx.notify();
+                });
+            }
+            match handle.await {
+                Ok(Ok(ready)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.toolchain.aria2c = ready;
+                        this.status_banner =
+                            Some(("aria2c installed into Klipbox AppData.".into(), false));
+                        cx.notify();
+                    });
+                }
+                Ok(Err(err)) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.toolchain.aria2c = BinaryState::Error(err.to_string());
+                        cx.notify();
+                    });
+                }
+                Err(err) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.toolchain.aria2c = BinaryState::Error(err.to_string());
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
     pub fn paste_and_analyze(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(item) = cx.read_from_clipboard()
             && let Some(text) = item.text()
