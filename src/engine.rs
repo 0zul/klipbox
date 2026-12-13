@@ -589,6 +589,12 @@ pub async fn run_download<F>(
         args.push("m3u8:native".into());
     }
 
+    // Use 10M HTTP range chunks on YouTube to avoid single-request bandwidth throttling
+    if job.platform == Platform::YouTube && !job.is_live && !is_trimmed {
+        args.push("--http-chunk-size".into());
+        args.push("10M".into());
+    }
+
     if let Some(ffmpeg_path) = toolchain.ffmpeg.path()
         && let Some(parent) = ffmpeg_path.parent()
     {
@@ -628,7 +634,11 @@ pub async fn run_download<F>(
     {
         args.push("--download-sections".into());
         args.push(section);
-        args.push("--force-keyframes-at-cuts".into());
+        // Only force keyframe re-encoding if the user explicitly enabled frame-exact cuts.
+        // Default stream-copy is lossless and 20x-50x faster (no AV1/H.264 CPU re-encoding).
+        if trim.exact_cut {
+            args.push("--force-keyframes-at-cuts".into());
+        }
     }
 
     if job.embed_metadata {
