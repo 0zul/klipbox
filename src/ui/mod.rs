@@ -857,6 +857,16 @@ impl KlipboxApp {
                                 .text_xs()
                                 .text_color(Palette::fg_muted())
                                 .child("STUDIO"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child(format!(
+                                    "v{} · {}",
+                                    env!("CARGO_PKG_VERSION"),
+                                    env!("KLIPBOX_GIT_HASH")
+                                )),
                         ),
                 )
                 .child(
