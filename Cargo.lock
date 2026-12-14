@@ -3982,6 +3982,7 @@ dependencies = [
  "anyhow",
  "chrono",
  "clap",
+ "console",
  "indicatif",
  "klipbox-core",
  "serde_json",
