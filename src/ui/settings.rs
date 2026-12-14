@@ -1,9 +1,10 @@
 use crate::binaries::BinaryState;
 use crate::crash;
+use crate::disk;
 use crate::logger;
-use crate::model::BrowserCookies;
+use crate::model::{self, BrowserCookies, StudioTheme};
 use crate::runtime;
-use crate::theme::Palette;
+use crate::theme::{self, Palette};
 use crate::ui::{KlipboxApp, LayoutTier};
 use crate::updater::{self, AppUpdateState};
 use gpui_kit::assets::IconName;
@@ -21,6 +22,9 @@ pub fn render_settings(
     _window: &mut Window,
     cx: &mut Context<KlipboxApp>,
 ) -> impl IntoElement {
+    let free_space_label = disk::available_bytes(&app.settings.download_dir)
+        .map(|b| format!("Available on target drive: {}", model::format_bytes_exact(b)));
+
     let output_card = v_flex()
         .gap_4()
         .p_4()
@@ -286,8 +290,105 @@ pub fn render_settings(
                                 .child(browser.label())
                         })),
                 ),
+        )
+        .child(
+            v_flex()
+                .gap_2()
+                .pt_2()
+                .border_t_1()
+                .border_color(Palette::border_subtle())
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_3()
+                        .child(
+                            v_flex()
+                                .flex_1()
+                                .min_w_0()
+                                .gap_0p5()
+                                .child(
+                                    div()
+                                        .text_sm()
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .text_color(Palette::fg_primary())
+                                        .child("Disk Space Guard"),
+                                )
+                                .child(
+                                    div()
+                                        .text_xs()
+                                        .text_color(Palette::fg_muted())
+                                        .child(
+                                            free_space_label.unwrap_or_else(|| {
+                                                "Prevent downloads when free disk space is below the safety reserve"
+                                                    .to_string()
+                                            }),
+                                        ),
+                                ),
+                        )
+                        .child(
+                            Switch::new("switch-disk-guard")
+                                .checked(app.settings.disk_space_guard)
+                                .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.settings.disk_space_guard = *checked;
+                                    this.settings.save();
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .when(app.settings.disk_space_guard, |el| {
+                    el.child(
+                        h_flex()
+                            .items_center()
+                            .justify_between()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(Palette::fg_secondary())
+                                    .child("Minimum Free Reserve"),
+                            )
+                            .child(h_flex().gap_1p5().children([1u64, 2, 5, 10].into_iter().map(
+                                |gb| {
+                                    let selected = app.settings.min_free_space_gb == gb;
+                                    div()
+                                        .id(SharedString::from(format!("disk-reserve-{gb}")))
+                                        .cursor_pointer()
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            this.settings.min_free_space_gb = gb;
+                                            this.settings.save();
+                                            cx.notify();
+                                        }))
+                                        .px_2p5()
+                                        .py_1()
+                                        .rounded(px(6.))
+                                        .border_1()
+                                        .bg(if selected {
+                                            Palette::accent().alpha(0.16)
+                                        } else {
+                                            Palette::bg_elevated()
+                                        })
+                                        .border_color(if selected {
+                                            Palette::accent()
+                                        } else {
+                                            Palette::border()
+                                        })
+                                        .text_xs()
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .text_color(if selected {
+                                            Palette::accent()
+                                        } else {
+                                            Palette::fg_secondary()
+                                        })
+                                        .child(format!("{gb} GB"))
+                                },
+                            ))),
+                    )
+                }),
         );
 
+    let theme_card = render_theme_card(app, cx);
+    let backup_card = render_backup_card(app, cx);
     let updates_card = render_updates_card(app, cx);
 
     let logs_card = v_flex()
@@ -525,6 +626,7 @@ pub fn render_settings(
                         .min_w_0()
                         .gap_5()
                         .child(output_card)
+                        .child(theme_card)
                         .child(logs_card),
                 )
                 .child(
@@ -533,14 +635,17 @@ pub fn render_settings(
                         .min_w_0()
                         .gap_5()
                         .child(binaries_card)
-                        .child(updates_card),
+                        .child(updates_card)
+                        .child(backup_card),
                 ),
         );
     } else {
         root = root
             .child(output_card)
+            .child(theme_card)
             .child(binaries_card)
             .child(updates_card)
+            .child(backup_card)
             .child(logs_card);
     }
 
@@ -922,4 +1027,248 @@ fn render_binary_row(
                     .color(Palette::accent()),
             )
         })
+}
+
+fn render_theme_card(
+    app: &KlipboxApp,
+    cx: &mut Context<KlipboxApp>,
+) -> impl IntoElement + use<> {
+    v_flex()
+        .gap_3()
+        .p_4()
+        .rounded(px(12.))
+        .bg(Palette::bg_surface())
+        .border_1()
+        .border_color(Palette::border())
+        .child(
+            v_flex()
+                .gap_0p5()
+                .child(
+                    div()
+                        .text_sm()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(Palette::fg_primary())
+                        .child("Studio Theme"),
+                )
+                .child(
+                    div()
+                        .text_xs()
+                        .text_color(Palette::fg_muted())
+                        .child("Switch color palettes instantaneously across the entire studio"),
+                ),
+        )
+        .child(
+            h_flex()
+                .flex_wrap()
+                .gap_2p5()
+                .children(StudioTheme::ALL.into_iter().map(|studio_theme| {
+                    let selected = app.settings.theme == studio_theme;
+                    let (swatch_surface, swatch_elevated, swatch_accent) =
+                        theme::preview_swatches(studio_theme);
+                    div()
+                        .id(SharedString::from(format!(
+                            "studio-theme-{}",
+                            studio_theme.to_u8()
+                        )))
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.set_studio_theme(studio_theme, cx);
+                        }))
+                        .w(px(210.))
+                        .p_3()
+                        .rounded(px(10.))
+                        .border_1()
+                        .bg(if selected {
+                            Palette::accent().alpha(0.12)
+                        } else {
+                            Palette::bg_elevated()
+                        })
+                        .border_color(if selected {
+                            Palette::accent()
+                        } else {
+                            Palette::border()
+                        })
+                        .child(
+                            h_flex()
+                                .items_center()
+                                .justify_between()
+                                .gap_2()
+                                .mb_1p5()
+                                .child(
+                                    h_flex()
+                                        .items_center()
+                                        .gap_1()
+                                        .child(
+                                            div()
+                                                .size(px(14.))
+                                                .rounded(px(4.))
+                                                .bg(swatch_surface)
+                                                .border_1()
+                                                .border_color(Palette::border_strong()),
+                                        )
+                                        .child(
+                                            div()
+                                                .size(px(14.))
+                                                .rounded(px(4.))
+                                                .bg(swatch_elevated)
+                                                .border_1()
+                                                .border_color(Palette::border_strong()),
+                                        )
+                                        .child(
+                                            div()
+                                                .size(px(14.))
+                                                .rounded(px(999.))
+                                                .bg(swatch_accent),
+                                        ),
+                                )
+                                .when(selected, |el| {
+                                    el.child(
+                                        div()
+                                            .px_1p5()
+                                            .py(px(1.))
+                                            .rounded(px(999.))
+                                            .bg(Palette::accent().alpha(0.20))
+                                            .text_xs()
+                                            .font_weight(FontWeight::SEMIBOLD)
+                                            .text_color(Palette::accent())
+                                            .child("Active"),
+                                    )
+                                }),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::fg_primary())
+                                .child(studio_theme.label()),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child(studio_theme.tagline()),
+                        )
+                })),
+        )
+}
+
+fn render_backup_card(
+    app: &KlipboxApp,
+    cx: &mut Context<KlipboxApp>,
+) -> impl IntoElement + use<> {
+    v_flex()
+        .gap_3()
+        .p_4()
+        .rounded(px(12.))
+        .bg(Palette::bg_surface())
+        .border_1()
+        .border_color(Palette::border())
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::fg_primary())
+                                .child("Settings & Presets Backup"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child("Export or restore your Klipbox preferences, theme, and presets as JSON"),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("settings-export-backup")
+                                .small()
+                                .icon(IconName::Download)
+                                .label("Export")
+                                .tooltip("Export settings & presets to a JSON backup file")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.export_settings_backup(cx);
+                                })),
+                        )
+                        .child(
+                            Button::new("settings-import-backup")
+                                .small()
+                                .icon(IconName::FolderOpen)
+                                .label("Import")
+                                .tooltip("Import settings & presets from a JSON backup file")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.import_settings_backup(window, cx);
+                                })),
+                        ),
+                ),
+        )
+        .child(
+            v_flex()
+                .gap_2()
+                .pt_2()
+                .border_t_1()
+                .border_color(Palette::border_subtle())
+                .child(
+                    h_flex()
+                        .items_center()
+                        .justify_between()
+                        .gap_2()
+                        .child(
+                            div()
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(Palette::fg_muted())
+                                .child(format!("SAVED PRESETS ({})", app.settings.presets.len())),
+                        )
+                        .child(
+                            Button::new("settings-save-preset")
+                                .ghost()
+                                .xsmall()
+                                .icon(IconName::Plus)
+                                .label("Save Current")
+                                .tooltip("Save current Studio format, vertical mode & concurrency as a preset")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.save_current_as_preset(cx);
+                                })),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .children(app.settings.presets.iter().enumerate().map(|(idx, preset)| {
+                            let label = preset.name.clone();
+                            div()
+                                .id(SharedString::from(format!("preset-chip-{idx}")))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.apply_preset(idx, cx);
+                                }))
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(6.))
+                                .border_1()
+                                .bg(Palette::bg_elevated())
+                                .border_color(Palette::border())
+                                .hover(|s| {
+                                    s.bg(Palette::bg_hover())
+                                        .border_color(Palette::accent())
+                                })
+                                .text_xs()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Palette::fg_primary())
+                                .child(label)
+                        })),
+                ),
+        )
 }
