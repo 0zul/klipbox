@@ -14,7 +14,8 @@ path = "src/main.rs"
 klipbox-core = { path = "../klipbox-core" }
 anyhow = "1"
 chrono = { version = "0.4", features = ["serde"] }
-clap = { version = "4", features = ["derive"] }
+clap = { version = "4", features = ["derive", "color"] }
+console = "0.15"
 indicatif = "0.17"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "signal", "sync"] }
