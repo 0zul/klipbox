@@ -17,6 +17,9 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "release-win-x64"
+          cache-on-failure: true
 
       - name: Extract version
         id: meta
@@ -32,7 +35,7 @@ jobs:
       - name: Run tests & build release
         shell: pwsh
         run: |
-          cargo test
+          cargo test --release
           cargo build --release
 
       - name: Package Portable ZIP & Inno Setup Installer
@@ -62,15 +65,20 @@ jobs:
           - runner: macos-15
             target: aarch64-apple-darwin
             arch_label: arm64
-          - runner: macos-15-intel
+            run_tests: true
+          - runner: macos-15
             target: x86_64-apple-darwin
             arch_label: x64
+            run_tests: false
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "release-macos-${{ matrix.arch_label }}"
+          cache-on-failure: true
 
       - name: Extract version
         id: meta
@@ -80,7 +88,9 @@ jobs:
 
       - name: Run tests & build release
         run: |
-          cargo test
+          if [ "${{ matrix.run_tests }}" = "true" ]; then
+            cargo test --release --target ${{ matrix.target }}
+          fi
           cargo build --release --target ${{ matrix.target }}
 
       - name: Assemble Klipbox.app & DMG
@@ -129,12 +139,15 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "release-linux-x64"
+          cache-on-failure: true
 
       - name: Install GPUI Linux build dependencies
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            pkg-config libfontconfig1-dev libxcb1-dev libxcb-render0-dev \
+            clang lld pkg-config libfontconfig1-dev libxcb1-dev libxcb-render0-dev \
             libxcb-shape0-dev libxcb-xfixes0-dev libxkbcommon-dev \
             libxkbcommon-x11-dev libwayland-dev libvulkan-dev libasound2-dev
 
@@ -145,8 +158,10 @@ jobs:
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
       - name: Run tests & build release
+        env:
+          RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=lld"
         run: |
-          cargo test
+          cargo test --release
           cargo build --release
 
       - name: Package Linux tar.gz bundle
