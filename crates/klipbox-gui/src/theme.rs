@@ -14,10 +14,10 @@ static FONTS_REGISTERED: Once = Once::new();
 pub fn register_fonts(cx: &mut App) {
     FONTS_REGISTERED.call_once(|| {
         let fonts: Vec<Cow<'static, [u8]>> = vec![
-            Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-Regular.ttf")),
-            Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-Medium.ttf")),
-            Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-SemiBold.ttf")),
-            Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-Bold.ttf")),
+            Cow::Borrowed(include_bytes!("../../../assets/fonts/PlusJakartaSans-Regular.ttf")),
+            Cow::Borrowed(include_bytes!("../../../assets/fonts/PlusJakartaSans-Medium.ttf")),
+            Cow::Borrowed(include_bytes!("../../../assets/fonts/PlusJakartaSans-SemiBold.ttf")),
+            Cow::Borrowed(include_bytes!("../../../assets/fonts/PlusJakartaSans-Bold.ttf")),
         ];
         let _ = cx.text_system().add_fonts(fonts);
     });
