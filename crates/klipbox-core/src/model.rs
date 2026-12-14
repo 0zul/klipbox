@@ -1,7 +1,5 @@
 use crate::runtime;
-use crate::theme::Palette;
 use chrono::{DateTime, Utc};
-use gpui_kit::Hsla;
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 use uuid::Uuid;
@@ -43,15 +41,6 @@ impl Platform {
             Platform::Twitch => "TWITCH",
             Platform::Kick => "KICK",
             Platform::Other => "MEDIA",
-        }
-    }
-
-    pub fn color(&self) -> Hsla {
-        match self {
-            Platform::YouTube => Palette::youtube(),
-            Platform::Twitch => Palette::twitch(),
-            Platform::Kick => Palette::kick(),
-            Platform::Other => Palette::accent(),
         }
     }
 }
