@@ -1,85 +1,213 @@
+use crate::model::StudioTheme;
 use gpui_kit::component::{Theme, ThemeColor, ThemeMode};
 use gpui_kit::{App, Hsla, px, rgb};
 use std::borrow::Cow;
+use std::sync::Once;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 pub const STUDIO_FONT: &str = "Plus Jakarta Sans";
 
-/// Embeds and registers the Plus Jakarta Sans studio font family into GPUI.
+static ACTIVE_THEME: AtomicU8 = AtomicU8::new(0);
+static FONTS_REGISTERED: Once = Once::new();
+
+/// Embeds and registers the Plus Jakarta Sans studio font family into GPUI (once).
 pub fn register_fonts(cx: &mut App) {
-    let fonts: Vec<Cow<'static, [u8]>> = vec![
-        Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-Regular.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-Medium.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-SemiBold.ttf")),
-        Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-Bold.ttf")),
-    ];
-    let _ = cx.text_system().add_fonts(fonts);
+    FONTS_REGISTERED.call_once(|| {
+        let fonts: Vec<Cow<'static, [u8]>> = vec![
+            Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-Regular.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-Medium.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-SemiBold.ttf")),
+            Cow::Borrowed(include_bytes!("../assets/fonts/PlusJakartaSans-Bold.ttf")),
+        ];
+        let _ = cx.text_system().add_fonts(fonts);
+    });
 }
 
-/// Klipbox — Obsidian Dark Studio palette constants.
+#[derive(Clone, Copy)]
+pub struct ThemeTokens {
+    pub bg_base: u32,
+    pub bg_sidebar: u32,
+    pub bg_surface: u32,
+    pub bg_elevated: u32,
+    pub bg_hover: u32,
+    pub bg_active: u32,
+    pub border: u32,
+    pub border_subtle: u32,
+    pub border_strong: u32,
+    pub fg_primary: u32,
+    pub fg_secondary: u32,
+    pub fg_muted: u32,
+    pub accent: u32,
+    pub accent_hover: u32,
+    pub accent_active: u32,
+    pub accent_amber: u32,
+    pub accent_fg: u32,
+}
+
+pub const fn tokens_for(theme: StudioTheme) -> ThemeTokens {
+    match theme {
+        StudioTheme::Obsidian => ThemeTokens {
+            bg_base: 0x0B0C0F,
+            bg_sidebar: 0x0E1015,
+            bg_surface: 0x13161D,
+            bg_elevated: 0x1A1E28,
+            bg_hover: 0x212634,
+            bg_active: 0x282E3F,
+            border: 0x242936,
+            border_subtle: 0x1C202B,
+            border_strong: 0x343B4E,
+            fg_primary: 0xF3F5F9,
+            fg_secondary: 0xA6AEBF,
+            fg_muted: 0x6E768A,
+            accent: 0xFF6B35,
+            accent_hover: 0xFF7F50,
+            accent_active: 0xE85925,
+            accent_amber: 0xF59E0B,
+            accent_fg: 0x0B0C0F,
+        },
+        StudioTheme::MidnightIndigo => ThemeTokens {
+            bg_base: 0x090C15,
+            bg_sidebar: 0x0C101C,
+            bg_surface: 0x111728,
+            bg_elevated: 0x182036,
+            bg_hover: 0x202A45,
+            bg_active: 0x283456,
+            border: 0x24304E,
+            border_subtle: 0x1A233A,
+            border_strong: 0x35456B,
+            fg_primary: 0xF1F5FF,
+            fg_secondary: 0xA3B1D1,
+            fg_muted: 0x6B7A9E,
+            accent: 0x6366F1,
+            accent_hover: 0x818CF8,
+            accent_active: 0x4F46E5,
+            accent_amber: 0x38BDF8,
+            accent_fg: 0xF8FAFC,
+        },
+        StudioTheme::EmeraldNoir => ThemeTokens {
+            bg_base: 0x080E0C,
+            bg_sidebar: 0x0B1310,
+            bg_surface: 0x101B17,
+            bg_elevated: 0x162520,
+            bg_hover: 0x1D3029,
+            bg_active: 0x243B33,
+            border: 0x21362E,
+            border_subtle: 0x182923,
+            border_strong: 0x2F4C41,
+            fg_primary: 0xF0F9F5,
+            fg_secondary: 0xA1BEB3,
+            fg_muted: 0x69877C,
+            accent: 0x10B981,
+            accent_hover: 0x34D399,
+            accent_active: 0x059669,
+            accent_amber: 0x2DD4BF,
+            accent_fg: 0x06130E,
+        },
+        StudioTheme::CrimsonBroadcast => ThemeTokens {
+            bg_base: 0x0F0B0D,
+            bg_sidebar: 0x140E11,
+            bg_surface: 0x1B1317,
+            bg_elevated: 0x251A20,
+            bg_hover: 0x30222A,
+            bg_active: 0x3B2A34,
+            border: 0x36242E,
+            border_subtle: 0x281B22,
+            border_strong: 0x4D3442,
+            fg_primary: 0xFAF3F6,
+            fg_secondary: 0xC2ABB5,
+            fg_muted: 0x8A717D,
+            accent: 0xF43F5E,
+            accent_hover: 0xFB7185,
+            accent_active: 0xE11D48,
+            accent_amber: 0xFB923C,
+            accent_fg: 0xFFF1F2,
+        },
+    }
+}
+
+pub fn active_theme() -> StudioTheme {
+    StudioTheme::from_u8(ACTIVE_THEME.load(Ordering::Relaxed))
+}
+
+#[inline]
+fn current_tokens() -> ThemeTokens {
+    tokens_for(active_theme())
+}
+
+/// Preview swatch colors `(surface, elevated, accent)` for Settings theme cards.
+pub fn preview_swatches(theme: StudioTheme) -> (Hsla, Hsla, Hsla) {
+    let t = tokens_for(theme);
+    (
+        rgb(t.bg_surface).into(),
+        rgb(t.bg_elevated).into(),
+        rgb(t.accent).into(),
+    )
+}
+
+/// Klipbox — Dynamic Dark Studio palette constants.
 ///
-/// Deep matte charcoal surfaces, crisp 1px hairline borders, high-contrast
-/// typography, an electric coral/amber signature accent, and vibrant platform
-/// accents for YouTube, Twitch, and Kick.
+/// Reads from the active [`StudioTheme`] so switching themes in Settings
+/// re-skins the entire app immediately.
 pub struct Palette;
 
 impl Palette {
-    // Core Obsidian surfaces
+    // Core surfaces
     pub fn bg_base() -> Hsla {
-        rgb(0x0B0C0F).into()
+        rgb(current_tokens().bg_base).into()
     }
     pub fn bg_sidebar() -> Hsla {
-        rgb(0x0E1015).into()
+        rgb(current_tokens().bg_sidebar).into()
     }
     pub fn bg_surface() -> Hsla {
-        rgb(0x13161D).into()
+        rgb(current_tokens().bg_surface).into()
     }
     pub fn bg_elevated() -> Hsla {
-        rgb(0x1A1E28).into()
+        rgb(current_tokens().bg_elevated).into()
     }
     pub fn bg_hover() -> Hsla {
-        rgb(0x212634).into()
+        rgb(current_tokens().bg_hover).into()
     }
     pub fn bg_active() -> Hsla {
-        rgb(0x282E3F).into()
+        rgb(current_tokens().bg_active).into()
     }
 
     // Borders
     pub fn border() -> Hsla {
-        rgb(0x242936).into()
+        rgb(current_tokens().border).into()
     }
     pub fn border_subtle() -> Hsla {
-        rgb(0x1C202B).into()
+        rgb(current_tokens().border_subtle).into()
     }
     pub fn border_strong() -> Hsla {
-        rgb(0x343B4E).into()
+        rgb(current_tokens().border_strong).into()
     }
 
     // Typography
     pub fn fg_primary() -> Hsla {
-        rgb(0xF3F5F9).into()
+        rgb(current_tokens().fg_primary).into()
     }
     pub fn fg_secondary() -> Hsla {
-        rgb(0xA6AEBF).into()
+        rgb(current_tokens().fg_secondary).into()
     }
     pub fn fg_muted() -> Hsla {
-        rgb(0x6E768A).into()
+        rgb(current_tokens().fg_muted).into()
     }
 
-    // Klipbox signature accent (Electric Coral -> Warm Amber)
+    // Signature accent
     pub fn accent() -> Hsla {
-        rgb(0xFF6B35).into()
+        rgb(current_tokens().accent).into()
     }
     pub fn accent_hover() -> Hsla {
-        rgb(0xFF7F50).into()
+        rgb(current_tokens().accent_hover).into()
     }
     pub fn accent_active() -> Hsla {
-        rgb(0xE85925).into()
+        rgb(current_tokens().accent_active).into()
     }
     pub fn accent_amber() -> Hsla {
-        rgb(0xF59E0B).into()
+        rgb(current_tokens().accent_amber).into()
     }
     pub fn accent_fg() -> Hsla {
-        rgb(0x0B0C0F).into()
+        rgb(current_tokens().accent_fg).into()
     }
 
     // Platform signature accents
@@ -108,16 +236,17 @@ impl Palette {
     }
 }
 
-/// Applies the Obsidian Dark Studio theme to `gpui-kit` so all built-in
-/// components (`Button`, `Input`, `Progress`, `Switch`, `TitleBar`, scrollbars,
-/// popovers, tooltips) seamlessly match Klipbox's aesthetic.
-pub fn apply_obsidian_theme(cx: &mut App) {
+/// Applies the chosen [`StudioTheme`] to both [`Palette`] and `gpui-kit` so all
+/// built-in components (`Button`, `Input`, `Progress`, `Switch`, `TitleBar`,
+/// scrollbars, popovers, tooltips) immediately match the selected theme.
+pub fn apply_studio_theme(studio_theme: StudioTheme, cx: &mut App) {
+    ACTIVE_THEME.store(studio_theme.to_u8(), Ordering::Relaxed);
     register_fonts(cx);
 
     // Switch to dark mode first so dark defaults initialize cleanly.
     Theme::change(ThemeMode::Dark, None, cx);
 
-    // Override theme tokens with our Obsidian Dark Studio palette.
+    // Override theme tokens with the selected Studio palette.
     Theme::update(cx, |theme| {
         theme.font_family = STUDIO_FONT.into();
         theme.mono_font_family = "Cascadia Mono".into();
