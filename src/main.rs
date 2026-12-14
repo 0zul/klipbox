@@ -2,6 +2,7 @@
 
 mod binaries;
 mod crash;
+mod disk;
 mod engine;
 mod logger;
 mod model;
@@ -39,7 +40,8 @@ fn main() {
         .with_assets(gpui_kit::assets::AllAssets)
         .run(|cx| {
             gpui_kit::init(cx);
-            theme::apply_obsidian_theme(cx);
+            let initial_theme = model::AppSettings::load().theme;
+            theme::apply_studio_theme(initial_theme, cx);
 
             cx.on_app_quit(|_| async {
                 engine::kill_all_active_processes();
