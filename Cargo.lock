@@ -3976,21 +3976,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e2db585e1d738fc771bf08a151420d3ed193d9d895a36df7f6f8a9456b911ddc"
 
 [[package]]
-name = "klipbox"
-version = "1.2.0"
-dependencies = [
- "anyhow",
- "chrono",
- "embed-resource",
- "gpui-kit",
- "klipbox-core",
- "tokio",
- "tracing",
- "tracing-subscriber",
- "uuid",
-]
-
-[[package]]
 name = "klipbox-cli"
 version = "1.2.0"
 dependencies = [
@@ -4019,6 +4004,21 @@ dependencies = [
  "tracing",
  "uuid",
  "zip",
+]
+
+[[package]]
+name = "klipbox-gui"
+version = "1.2.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "embed-resource",
+ "gpui-kit",
+ "klipbox-core",
+ "tokio",
+ "tracing",
+ "tracing-subscriber",
+ "uuid",
 ]
 
 [[package]]
