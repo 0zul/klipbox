@@ -2,7 +2,7 @@
 ; Compile via: scripts\build-release.ps1  OR  iscc /DMyAppVersion=0.14.0 packaging\windows\klipbox.iss
 
 #ifndef MyAppVersion
-  #define MyAppVersion "0.11.0"
+  #define MyAppVersion "1.0.0"
 #endif
 
 #define MyAppName "Klipbox"
