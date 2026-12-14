@@ -40,7 +40,7 @@ pub async fn check_app_update(repo: &str) -> Result<Option<ReleaseInfo>> {
     }
 
     let url = format!("https://api.github.com/repos/{repo}/releases/latest");
-    logger::info("Updater", format!("Checking for Klipbox updates at {repo}"));
+    logger::info("Updater", format!("Checking for Klipbox updates"));
 
     let client = reqwest::Client::builder()
         .user_agent(format!("Klipbox/{}", env!("CARGO_PKG_VERSION")))
