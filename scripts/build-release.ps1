@@ -13,22 +13,29 @@ try {
         throw "Could not determine version from Cargo.toml"
     }
 
-    Write-Host "==> Building Klipbox v$version (Release)..." -ForegroundColor Cyan
-    cargo test
+    Write-Host "==> Building Klipbox v$version (Release, GUI + CLI)..." -ForegroundColor Cyan
+    cargo test --workspace
     if ($LASTEXITCODE -ne 0) { throw "Tests failed" }
 
-    cargo build --release
+    cargo build --release --workspace
     if ($LASTEXITCODE -ne 0) { throw "Release build failed" }
 
     $distDir = Join-Path $root "dist"
     New-Item -ItemType Directory -Force -Path $distDir | Out-Null
 
-    # 1. Portable ZIP package
-    $exePath = Join-Path $root "target\release\klipbox.exe"
-    $licensePath = Join-Path $root "LICENSE"
+    # 1. Portable ZIP package (GUI + bin\klipbox-cli.exe + bin\klipbox.cmd + LICENSE)
+    $stageDir = Join-Path $distDir "portable-stage"
+    if (Test-Path $stageDir) { Remove-Item $stageDir -Recurse -Force }
+    New-Item -ItemType Directory -Force -Path (Join-Path $stageDir "bin") | Out-Null
+    Copy-Item (Join-Path $root "target\release\klipbox.exe") $stageDir
+    Copy-Item (Join-Path $root "LICENSE") $stageDir
+    Copy-Item (Join-Path $root "target\release\klipbox-cli.exe") (Join-Path $stageDir "bin")
+    Copy-Item (Join-Path $root "packaging\windows\klipbox.cmd") (Join-Path $stageDir "bin")
+
     $portableZip = Join-Path $distDir "Klipbox-Portable-v$version-x64.zip"
     if (Test-Path $portableZip) { Remove-Item $portableZip -Force }
-    Compress-Archive -Path @($exePath, $licensePath) -DestinationPath $portableZip -CompressionLevel Optimal
+    Compress-Archive -Path (Join-Path $stageDir "*") -DestinationPath $portableZip -CompressionLevel Optimal
+    Remove-Item $stageDir -Recurse -Force
     Write-Host "==> Portable ZIP ready: $portableZip" -ForegroundColor Green
 
     # 2. Windows Setup Installer via Inno Setup 6
