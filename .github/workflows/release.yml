@@ -35,15 +35,20 @@ jobs:
       - name: Run tests & build release
         shell: pwsh
         run: |
-          cargo test --release
-          cargo build --release
+          cargo test --release --workspace
+          cargo build --release --workspace
 
       - name: Package Portable ZIP & Inno Setup Installer
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          New-Item -ItemType Directory -Force -Path dist\portable-stage\bin | Out-Null
           $ver = "${{ steps.meta.outputs.version }}"
-          Compress-Archive -Path @("target\release\klipbox.exe", "LICENSE") -DestinationPath "dist\Klipbox-Portable-v$ver-win-x64.zip" -CompressionLevel Optimal
+          Copy-Item target\release\klipbox.exe dist\portable-stage\
+          Copy-Item LICENSE dist\portable-stage\
+          Copy-Item target\release\klipbox-cli.exe dist\portable-stage\bin\
+          Copy-Item packaging\windows\klipbox.cmd dist\portable-stage\bin\
+          Compress-Archive -Path dist\portable-stage\* -DestinationPath "dist\Klipbox-Portable-v$ver-win-x64.zip" -CompressionLevel Optimal
+          Remove-Item dist\portable-stage -Recurse -Force
           $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y
@@ -89,17 +94,20 @@ jobs:
       - name: Run tests & build release
         run: |
           if [ "${{ matrix.run_tests }}" = "true" ]; then
-            cargo test --release --target ${{ matrix.target }}
+            cargo test --release --workspace --target ${{ matrix.target }}
           fi
-          cargo build --release --target ${{ matrix.target }}
+          cargo build --release --workspace --target ${{ matrix.target }}
 
       - name: Assemble Klipbox.app & DMG
         run: |
           VER="${{ steps.meta.outputs.version }}"
           APP="dist/Klipbox.app"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" dist
+          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin" dist
           cp "target/${{ matrix.target }}/release/klipbox" "$APP/Contents/MacOS/klipbox"
           chmod +x "$APP/Contents/MacOS/klipbox"
+          cp "target/${{ matrix.target }}/release/klipbox-cli" "$APP/Contents/Resources/bin/klipbox-cli"
+          cp packaging/unix/klipbox.sh "$APP/Contents/Resources/bin/klipbox"
+          chmod +x "$APP/Contents/Resources/bin/klipbox-cli" "$APP/Contents/Resources/bin/klipbox"
           cp LICENSE "$APP/Contents/Resources/LICENSE"
           sed "s/{{VERSION}}/$VER/g" packaging/macos/Info.plist.template > "$APP/Contents/Info.plist"
 
@@ -161,16 +169,18 @@ jobs:
         env:
           RUSTFLAGS: "-C linker=clang -C link-arg=-fuse-ld=lld"
         run: |
-          cargo test --release
-          cargo build --release
+          cargo test --release --workspace
+          cargo build --release --workspace
 
       - name: Package Linux tar.gz bundle
         run: |
           VER="${{ steps.meta.outputs.version }}"
           PKG="dist/klipbox-v${VER}-linux-x64"
-          mkdir -p "$PKG"
+          mkdir -p "$PKG/bin"
           cp target/release/klipbox "$PKG/klipbox"
-          chmod +x "$PKG/klipbox"
+          cp target/release/klipbox-cli "$PKG/bin/klipbox-cli"
+          cp packaging/unix/klipbox.sh "$PKG/bin/klipbox"
+          chmod +x "$PKG/klipbox" "$PKG/bin/klipbox-cli" "$PKG/bin/klipbox"
           cp assets/icon.png "$PKG/klipbox.png"
           cp packaging/linux/klipbox.desktop "$PKG/klipbox.desktop"
           cp LICENSE "$PKG/LICENSE"
