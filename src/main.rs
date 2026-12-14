@@ -1,15 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-mod binaries;
 mod crash;
-mod disk;
-mod engine;
-mod logger;
-mod model;
-mod runtime;
 mod theme;
 mod ui;
-mod updater;
+
+pub use klipbox_core::{binaries, disk, engine, logger, model, runtime, updater};
 
 use gpui_kit::component::TitleBar;
 use gpui_kit::*;
