@@ -1,10 +1,10 @@
 [package]
 name = "klipbox-core"
-version = "1.2.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
 description = "Shared core download engine, models, binary manager, and utilities for Klipbox"
-license = "MIT"
-repository = "https://github.com/0zul/klipbox"
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
 anyhow = "1"
