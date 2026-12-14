@@ -1,4 +1,4 @@
-use crate::model::StudioTheme;
+use crate::model::{Platform, StudioTheme};
 use gpui_kit::component::{Theme, ThemeColor, ThemeMode};
 use gpui_kit::{App, Hsla, px, rgb};
 use std::borrow::Cow;
@@ -384,6 +384,16 @@ pub fn apply_studio_theme(studio_theme: StudioTheme, cx: &mut App) {
         c.link_hover = Palette::accent_hover();
         c.link_active = Palette::accent_active();
     });
+}
+
+/// Returns the signature accent color for a given media platform.
+pub fn platform_color(platform: Platform) -> Hsla {
+    match platform {
+        Platform::YouTube => Palette::youtube(),
+        Platform::Twitch => Palette::twitch(),
+        Platform::Kick => Palette::kick(),
+        Platform::Other => Palette::accent(),
+    }
 }
 
 /// Helper to format a human-readable platform badge label.
