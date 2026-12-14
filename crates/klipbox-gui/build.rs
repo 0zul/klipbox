@@ -1,10 +1,10 @@
 fn main() {
     // Capture short Git commit ID for UI display, logs, and crash dumps
-    println!("cargo:rerun-if-changed=.git/HEAD");
-    if let Ok(head) = std::fs::read_to_string(".git/HEAD")
+    println!("cargo:rerun-if-changed=../../.git/HEAD");
+    if let Ok(head) = std::fs::read_to_string("../../.git/HEAD")
         && let Some(ref_path) = head.trim().strip_prefix("ref: ")
     {
-        println!("cargo:rerun-if-changed=.git/{ref_path}");
+        println!("cargo:rerun-if-changed=../../.git/{ref_path}");
     }
     let git_hash = std::process::Command::new("git")
         .args(["rev-parse", "--short", "HEAD"])
@@ -19,8 +19,8 @@ fn main() {
 
     #[cfg(target_os = "windows")]
     {
-        println!("cargo:rerun-if-changed=assets/icon.ico");
-        println!("cargo:rerun-if-changed=Cargo.toml");
+        println!("cargo:rerun-if-changed=../../assets/icon.ico");
+        println!("cargo:rerun-if-changed=../../Cargo.toml");
 
         let manifest_dir = std::env::var("CARGO_MANIFEST_DIR").unwrap();
         let out_dir = std::env::var("OUT_DIR").unwrap();
@@ -36,6 +36,8 @@ fn main() {
         let patch = *parts.get(2).unwrap_or(&0);
 
         let icon_path = std::path::Path::new(&manifest_dir)
+            .join("..")
+            .join("..")
             .join("assets")
             .join("icon.ico")
             .to_string_lossy()
