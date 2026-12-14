@@ -130,7 +130,7 @@ fn render_job_card(
     cx: &mut Context<KlipboxApp>,
 ) -> impl IntoElement {
     let job_id = job.id;
-    let accent = job.platform.color();
+    let accent = crate::theme::platform_color(job.platform);
     let status_color = match &job.status {
         DownloadStatus::Queued => Palette::fg_muted(),
         DownloadStatus::Downloading => Palette::accent(),
