@@ -4,14 +4,16 @@ pub mod settings;
 pub mod studio;
 
 use crate::binaries::{self, BinaryState, BinaryToolchain};
+use crate::disk;
 use crate::engine::{self, ControlSignal, DownloadEvent};
 use crate::logger;
 use crate::model::{
-    self, AppSettings, AudioFormat, DownloadJob, DownloadStatus, HistoryEntry, MediaInfo,
-    MediaMode, Platform, TrimRange, VerticalExport, VideoContainer,
+    self, AppSettings, AudioFormat, DownloadJob, DownloadPreset, DownloadStatus, HistoryEntry,
+    KlipboxBackup, MediaInfo, MediaMode, Platform, StudioTheme, TrimRange, VerticalExport,
+    VideoContainer,
 };
 use crate::runtime;
-use crate::theme::{Palette, STUDIO_FONT, platform_border, platform_tint};
+use crate::theme::{self, Palette, STUDIO_FONT, platform_border, platform_tint};
 use crate::updater::{self, AppUpdateState};
 use chrono::Utc;
 use gpui_kit::assets::IconName;
@@ -825,6 +827,35 @@ impl KlipboxApp {
             None
         };
 
+        // Disk Space Guard: verify target drive has enough headroom before starting
+        if self.settings.disk_space_guard {
+            let base_bytes = match self.media_mode {
+                MediaMode::Video => format_opt.estimated_bytes,
+                MediaMode::Audio => info.best_audio_bytes,
+            };
+            let est_bytes = base_bytes.map(|b| {
+                model::scale_bytes_for_trim(b, info.duration_secs, trim)
+            });
+            if let Some(check) = disk::check_download_space(
+                &self.settings.download_dir,
+                est_bytes,
+                self.settings.min_free_space_gb,
+            ) && !check.allowed
+            {
+                let msg = format!(
+                    "Disk Space Guard: only {} free in {}, need at least {}. Free up space or adjust reserve in Settings.",
+                    model::format_bytes_exact(check.available_bytes),
+                    self.settings.download_dir.display(),
+                    model::format_bytes_exact(check.required_bytes),
+                );
+                logger::warn("DiskGuard", &msg);
+                self.analyze_error = Some(msg.clone());
+                self.status_banner = Some((msg, true));
+                cx.notify();
+                return;
+            }
+        }
+
         let job_id = Uuid::new_v4();
         let staging_id = DownloadJob::staging_id(job_id);
         let staging_dir = runtime::job_temp_dir(&staging_id);
@@ -1120,6 +1151,160 @@ impl KlipboxApp {
             self.status_banner = Some(("Download folder updated.".into(), false));
             cx.notify();
         }
+    }
+
+    pub fn set_studio_theme(&mut self, studio_theme: StudioTheme, cx: &mut Context<Self>) {
+        self.settings.theme = studio_theme;
+        self.settings.save();
+        theme::apply_studio_theme(studio_theme, cx);
+        logger::info(
+            "Settings",
+            format!("Switched studio theme to {}", studio_theme.label()),
+        );
+        self.status_banner = Some((format!("Theme set to {}.", studio_theme.label()), false));
+        cx.notify();
+    }
+
+    pub fn apply_preset(&mut self, idx: usize, cx: &mut Context<Self>) {
+        let Some(preset) = self.settings.presets.get(idx).cloned() else {
+            return;
+        };
+        self.media_mode = preset.mode;
+        self.video_container = preset.video_container;
+        self.audio_format = preset.audio_format;
+        self.vertical_export = preset.vertical_export;
+        self.settings.default_mode = preset.mode;
+        self.settings.default_video_container = preset.video_container;
+        self.settings.default_audio_format = preset.audio_format;
+        self.settings.concurrent_fragments = preset.concurrent_fragments;
+        self.settings.embed_thumbnail = preset.embed_thumbnail;
+        self.settings.embed_metadata = preset.embed_metadata;
+        self.settings.save();
+        logger::info("Settings", format!("Applied preset \"{}\"", preset.name));
+        self.status_banner = Some((format!("Preset \"{}\" applied.", preset.name), false));
+        cx.notify();
+    }
+
+    pub fn save_current_as_preset(&mut self, cx: &mut Context<Self>) {
+        let fmt_label = match self.media_mode {
+            MediaMode::Video => {
+                if self.vertical_export.is_enabled() {
+                    format!(
+                        "{} · {}",
+                        self.video_container.label(),
+                        self.vertical_export.label()
+                    )
+                } else {
+                    self.video_container.label().to_string()
+                }
+            }
+            MediaMode::Audio => format!("Audio {}", self.audio_format.label()),
+        };
+        let name = format!("Custom #{} ({fmt_label})", self.settings.presets.len() + 1);
+        let preset = DownloadPreset {
+            name: name.clone(),
+            mode: self.media_mode,
+            video_container: self.video_container,
+            audio_format: self.audio_format,
+            vertical_export: self.vertical_export,
+            concurrent_fragments: self.settings.concurrent_fragments,
+            embed_thumbnail: self.settings.embed_thumbnail,
+            embed_metadata: self.settings.embed_metadata,
+        };
+        self.settings.presets.push(preset);
+        self.settings.save();
+        logger::info("Settings", format!("Saved studio preset \"{name}\""));
+        self.status_banner = Some((format!("Saved preset \"{name}\"."), false));
+        cx.notify();
+    }
+
+    pub fn export_settings_backup(&mut self, cx: &mut Context<Self>) {
+        let settings_snapshot = self.settings.clone();
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("Select Folder for Klipbox Backup".into()),
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(dir) = paths.into_iter().next()
+            {
+                let stamp = chrono::Local::now().format("%Y-%m-%d_%H-%M-%S");
+                let target = dir.join(format!("klipbox-backup-{stamp}.json"));
+                let res = KlipboxBackup::export_to_file(&settings_snapshot, &target);
+                let _ = this.update(cx, |this, cx| {
+                    match res {
+                        Ok(()) => {
+                            let msg = format!("Exported settings & presets to {}", target.display());
+                            logger::info("Backup", &msg);
+                            this.status_banner = Some((msg, false));
+                        }
+                        Err(err) => {
+                            let msg = format!("Backup export failed: {err}");
+                            logger::error("Backup", &msg);
+                            this.status_banner = Some((msg, true));
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    pub fn import_settings_backup(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let rx = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("Select Klipbox Backup (.json)".into()),
+        });
+        let window_handle = window.window_handle();
+        cx.spawn(async move |this, cx| {
+            if let Ok(Ok(Some(paths))) = rx.await
+                && let Some(file_path) = paths.into_iter().next()
+            {
+                let res = KlipboxBackup::import_from_file(&file_path);
+                let _ = window_handle.update(cx, |_, window, cx| {
+                    let _ = this.update(cx, |this, cx| {
+                        match res {
+                            Ok(imported) => {
+                                let dir_str =
+                                    imported.download_dir.to_string_lossy().to_string();
+                                let preset_count = imported.presets.len();
+                                let new_theme = imported.theme;
+                                this.download_dir_input.update(cx, |s, cx| {
+                                    s.set_value(dir_str, window, cx);
+                                });
+                                this.media_mode = imported.default_mode;
+                                this.video_container = imported.default_video_container;
+                                this.audio_format = imported.default_audio_format;
+                                this.settings = imported;
+                                this.settings.save();
+                                theme::apply_studio_theme(new_theme, cx);
+                                let msg = format!(
+                                    "Imported settings & {preset_count} preset(s) from {}.",
+                                    file_path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("backup")
+                                );
+                                logger::info("Backup", &msg);
+                                this.status_banner = Some((msg, false));
+                            }
+                            Err(err) => {
+                                let msg = format!("Backup import failed: {err}");
+                                logger::error("Backup", &msg);
+                                this.status_banner = Some((msg, true));
+                            }
+                        }
+                        cx.notify();
+                    });
+                });
+            }
+        })
+        .detach();
     }
 
     pub fn open_in_explorer(path: &PathBuf) {
