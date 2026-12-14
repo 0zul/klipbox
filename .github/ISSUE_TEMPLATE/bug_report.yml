@@ -1,0 +1,112 @@
+name: Bug Report
+description: Report a crash, download failure, UI glitch, or unexpected behavior in Klipbox
+title: "[Bug]: "
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a bug in **Klipbox**! Please fill out the details below so we can reproduce and fix it quickly.
+        > Tip: You can find your session logs in **Settings → Open Logs Folder** (`%APPDATA%\klipbox\logs\`).
+
+  - type: input
+    id: version
+    attributes:
+      label: Klipbox Version
+      description: Found in the top-left title bar (e.g., `v1.0.0 · 0b5ab93`).
+      placeholder: "v1.0.0"
+    validations:
+      required: true
+
+  - type: dropdown
+    id: os
+    attributes:
+      label: Operating System
+      options:
+        - Windows 11 (x64)
+        - Windows 10 (x64)
+        - macOS (Apple Silicon / arm64)
+        - macOS (Intel / x64)
+        - Linux (x64)
+        - Other
+    validations:
+      required: true
+
+  - type: dropdown
+    id: install_method
+    attributes:
+      label: Installation Method
+      options:
+        - Windows Setup Installer (.exe)
+        - Windows Portable (.zip)
+        - macOS Disk Image (.dmg)
+        - Linux Archive (.tar.gz)
+        - Built from source (cargo)
+    validations:
+      required: true
+
+  - type: dropdown
+    id: area
+    attributes:
+      label: Affected Area / Platform
+      options:
+        - YouTube (Video / Audio / Live / Post-Live)
+        - Twitch VODs
+        - Kick VODs
+        - VOD Trimmer / 9:16 Vertical Export
+        - Download Queue / Pause & Resume
+        - Engine Binaries (yt-dlp / ffmpeg / aria2c)
+        - In-App Auto-Updater
+        - UI / Layout / Performance
+        - Crash / Startup
+    validations:
+      required: true
+
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: Describe the issue clearly and concisely.
+      placeholder: "When downloading a YouTube Post-Live stream at 1080p..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to Reproduce
+      description: How can we reproduce this?
+      placeholder: |
+        1. Paste URL into Media Studio
+        2. Select 1080p MP4
+        3. Click Download
+        4. Observe error in Queue
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected Behavior
+      description: What did you expect to happen instead?
+    validations:
+      required: false
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Log Output or Error Message
+      description: Paste relevant lines from `%APPDATA%\klipbox\logs\klipbox_*.log` (please remove any personal paths/cookies if needed).
+      render: text
+    validations:
+      required: false
+
+  - type: checkboxes
+    id: checklist
+    attributes:
+      label: Pre-submission Checklist
+      options:
+        - label: I have checked that this issue is not a duplicate of an existing open issue.
+          required: true
+        - label: I am using the latest version of Klipbox and updated engine binaries (Settings → Check Engine Updates).
+          required: false
