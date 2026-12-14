@@ -468,12 +468,131 @@ impl HistoryEntry {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum StudioTheme {
+    #[default]
+    Obsidian,
+    MidnightIndigo,
+    EmeraldNoir,
+    CrimsonBroadcast,
+}
+
+impl StudioTheme {
+    pub const ALL: [StudioTheme; 4] = [
+        StudioTheme::Obsidian,
+        StudioTheme::MidnightIndigo,
+        StudioTheme::EmeraldNoir,
+        StudioTheme::CrimsonBroadcast,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            StudioTheme::Obsidian => "Obsidian Studio",
+            StudioTheme::MidnightIndigo => "Midnight Indigo",
+            StudioTheme::EmeraldNoir => "Emerald Noir",
+            StudioTheme::CrimsonBroadcast => "Crimson Broadcast",
+        }
+    }
+
+    pub fn tagline(self) -> &'static str {
+        match self {
+            StudioTheme::Obsidian => "Matte charcoal & electric coral",
+            StudioTheme::MidnightIndigo => "Deep slate navy & vibrant indigo",
+            StudioTheme::EmeraldNoir => "Carbon noir & studio emerald",
+            StudioTheme::CrimsonBroadcast => "Dark studio plum & broadcast crimson",
+        }
+    }
+
+    pub fn to_u8(self) -> u8 {
+        match self {
+            StudioTheme::Obsidian => 0,
+            StudioTheme::MidnightIndigo => 1,
+            StudioTheme::EmeraldNoir => 2,
+            StudioTheme::CrimsonBroadcast => 3,
+        }
+    }
+
+    pub fn from_u8(v: u8) -> Self {
+        match v {
+            1 => StudioTheme::MidnightIndigo,
+            2 => StudioTheme::EmeraldNoir,
+            3 => StudioTheme::CrimsonBroadcast,
+            _ => StudioTheme::Obsidian,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadPreset {
+    pub name: String,
+    pub mode: MediaMode,
+    pub video_container: VideoContainer,
+    pub audio_format: AudioFormat,
+    #[serde(default)]
+    pub vertical_export: VerticalExport,
+    #[serde(default = "default_concurrent_fragments")]
+    pub concurrent_fragments: u32,
+    #[serde(default = "default_true")]
+    pub embed_thumbnail: bool,
+    #[serde(default = "default_true")]
+    pub embed_metadata: bool,
+}
+
+pub fn default_presets() -> Vec<DownloadPreset> {
+    vec![
+        DownloadPreset {
+            name: "1080p Fast (MP4)".into(),
+            mode: MediaMode::Video,
+            video_container: VideoContainer::Mp4,
+            audio_format: AudioFormat::Mp3,
+            vertical_export: VerticalExport::Off,
+            concurrent_fragments: 8,
+            embed_thumbnail: true,
+            embed_metadata: true,
+        },
+        DownloadPreset {
+            name: "4K Archive (MKV)".into(),
+            mode: MediaMode::Video,
+            video_container: VideoContainer::Mkv,
+            audio_format: AudioFormat::Flac,
+            vertical_export: VerticalExport::Off,
+            concurrent_fragments: 12,
+            embed_thumbnail: true,
+            embed_metadata: true,
+        },
+        DownloadPreset {
+            name: "Shorts / Reels (9:16)".into(),
+            mode: MediaMode::Video,
+            video_container: VideoContainer::Mp4,
+            audio_format: AudioFormat::Mp3,
+            vertical_export: VerticalExport::CenterCrop,
+            concurrent_fragments: 8,
+            embed_thumbnail: false,
+            embed_metadata: true,
+        },
+        DownloadPreset {
+            name: "Lossless Audio (FLAC)".into(),
+            mode: MediaMode::Audio,
+            video_container: VideoContainer::Mp4,
+            audio_format: AudioFormat::Flac,
+            vertical_export: VerticalExport::Off,
+            concurrent_fragments: 8,
+            embed_thumbnail: true,
+            embed_metadata: true,
+        },
+    ]
+}
+
 fn default_concurrent_fragments() -> u32 {
     8
 }
 
 fn default_true() -> bool {
     true
+}
+
+fn default_disk_reserve_gb() -> u64 {
+    2
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -492,6 +611,14 @@ pub struct AppSettings {
     pub auto_update_engine: bool,
     #[serde(default = "default_true")]
     pub auto_check_app_updates: bool,
+    #[serde(default)]
+    pub theme: StudioTheme,
+    #[serde(default = "default_true")]
+    pub disk_space_guard: bool,
+    #[serde(default = "default_disk_reserve_gb")]
+    pub min_free_space_gb: u64,
+    #[serde(default = "default_presets")]
+    pub presets: Vec<DownloadPreset>,
 }
 
 impl Default for AppSettings {
@@ -507,7 +634,56 @@ impl Default for AppSettings {
             cookies_browser: BrowserCookies::None,
             auto_update_engine: true,
             auto_check_app_updates: true,
+            theme: StudioTheme::Obsidian,
+            disk_space_guard: true,
+            min_free_space_gb: default_disk_reserve_gb(),
+            presets: default_presets(),
         }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct KlipboxBackup {
+    pub schema_version: u32,
+    pub app_version: String,
+    pub exported_at: DateTime<Utc>,
+    pub settings: AppSettings,
+}
+
+impl KlipboxBackup {
+    pub const CURRENT_SCHEMA: u32 = 1;
+
+    pub fn from_settings(settings: &AppSettings) -> Self {
+        Self {
+            schema_version: Self::CURRENT_SCHEMA,
+            app_version: env!("CARGO_PKG_VERSION").to_string(),
+            exported_at: Utc::now(),
+            settings: settings.clone(),
+        }
+    }
+
+    pub fn export_to_file(settings: &AppSettings, path: &std::path::Path) -> anyhow::Result<()> {
+        let backup = Self::from_settings(settings);
+        let json = serde_json::to_string_pretty(&backup)?;
+        std::fs::write(path, json)?;
+        Ok(())
+    }
+
+    pub fn import_from_file(path: &std::path::Path) -> anyhow::Result<AppSettings> {
+        let raw = std::fs::read_to_string(path)?;
+        if let Ok(backup) = serde_json::from_str::<KlipboxBackup>(&raw) {
+            if backup.schema_version == 0 || backup.schema_version > Self::CURRENT_SCHEMA {
+                anyhow::bail!(
+                    "Unsupported backup schema version {}",
+                    backup.schema_version
+                );
+            }
+            return Ok(backup.settings);
+        }
+        // Fallback: allow importing a raw settings.json file directly
+        let settings = serde_json::from_str::<AppSettings>(&raw)
+            .map_err(|e| anyhow::anyhow!("Invalid Klipbox backup file: {e}"))?;
+        Ok(settings)
     }
 }
 
@@ -836,5 +1012,27 @@ mod tests {
             LiveStatus::from_yt_dlp(Some("not_live"), false, false),
             LiveStatus::NotLive
         );
+    }
+
+    #[test]
+    fn studio_theme_round_trips_and_backup_exports_imports() {
+        for theme in StudioTheme::ALL {
+            assert_eq!(StudioTheme::from_u8(theme.to_u8()), theme);
+        }
+
+        let mut settings = AppSettings::default();
+        settings.theme = StudioTheme::MidnightIndigo;
+        settings.min_free_space_gb = 5;
+        settings.concurrent_fragments = 12;
+
+        let tmp = std::env::temp_dir().join(format!("klipbox_backup_test_{}.json", Uuid::new_v4()));
+        KlipboxBackup::export_to_file(&settings, &tmp).expect("export backup");
+        let restored = KlipboxBackup::import_from_file(&tmp).expect("import backup");
+        let _ = std::fs::remove_file(&tmp);
+
+        assert_eq!(restored.theme, StudioTheme::MidnightIndigo);
+        assert_eq!(restored.min_free_space_gb, 5);
+        assert_eq!(restored.concurrent_fragments, 12);
+        assert_eq!(restored.presets.len(), settings.presets.len());
     }
 }
