@@ -96,7 +96,7 @@ pub fn render_history(
 
 fn render_history_row(entry: &HistoryEntry, cx: &mut Context<KlipboxApp>) -> impl IntoElement {
     let id = entry.id;
-    let accent = entry.platform.color();
+    let accent = crate::theme::platform_color(entry.platform);
     let url = entry.url.clone();
     let reveal_path = entry
         .output_path
