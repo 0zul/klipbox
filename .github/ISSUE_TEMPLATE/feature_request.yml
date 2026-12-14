@@ -1,0 +1,59 @@
+name: Feature Request
+description: Suggest a new feature, platform integration, or workflow improvement for Klipbox
+title: "[Feature]: "
+labels: ["enhancement", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Have an idea to make **Klipbox** even better? Tell us about what you'd like to see!
+
+  - type: dropdown
+    id: category
+    attributes:
+      label: Feature Category
+      options:
+        - Media Studio & Analysis
+        - New Platform Support
+        - VOD Trimmer & 9:16 Vertical Export
+        - Download Queue & Batch Operations
+        - Engine & Performance (yt-dlp / ffmpeg / aria2c)
+        - UI / UX & Theme
+        - Settings & Automation
+        - Packaging & Platform Support
+        - Other
+    validations:
+      required: true
+
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or Use Case
+      description: What problem does this solve, or what workflow are you trying to improve?
+      placeholder: "As a creator clipping long VODs, I often need to..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: Proposed Solution
+      description: Describe how you envision this feature working in Klipbox.
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Any workarounds or alternative approaches you've tried or considered?
+    validations:
+      required: false
+
+  - type: textarea
+    id: context
+    attributes:
+      label: Additional Context or Mockups
+      description: Add screenshots, links, or examples if helpful.
+    validations:
+      required: false
