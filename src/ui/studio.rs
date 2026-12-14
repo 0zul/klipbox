@@ -159,7 +159,7 @@ fn estimate_selected_bytes(
 
 fn render_url_bar(app: &KlipboxApp, cx: &mut Context<KlipboxApp>) -> impl IntoElement {
     let platform = app.detected_platform;
-    let accent = platform.color();
+    let accent = crate::theme::platform_color(platform);
     let has_platform = platform != Platform::Other;
 
     v_flex()
@@ -255,7 +255,7 @@ fn render_media_preview_card(
     estimated_bytes: Option<u64>,
     tier: LayoutTier,
 ) -> impl IntoElement {
-    let accent = info.platform.color();
+    let accent = crate::theme::platform_color(info.platform);
     let dur_text = info
         .duration_secs
         .map(model::format_duration_compact)
