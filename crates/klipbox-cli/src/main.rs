@@ -1,7 +1,10 @@
+mod ui;
+
 use anyhow::{Context, Result, anyhow};
 use chrono::Utc;
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use indicatif::{MultiProgress, ProgressBar, ProgressStyle};
+use console::style;
+use indicatif::MultiProgress;
 use klipbox_core::binaries::{self, BinaryState, BinaryToolchain};
 use klipbox_core::disk;
 use klipbox_core::engine::{self, ControlSignal, DownloadEvent};
@@ -34,8 +37,11 @@ const EXIT_INTERRUPTED: u8 = 130;
 #[command(
     name = "klipbox-cli",
     version,
-    about = "Klipbox CLI — Fast YouTube, Twitch & Kick VOD downloader and clipper",
-    long_about = "Scriptable command-line companion for Klipbox. Shares settings, presets, queue, and managed binaries (yt-dlp, ffmpeg, aria2c) with the Klipbox desktop studio."
+    styles = ui::clap_styles(),
+    before_help = ui::help_banner(),
+    after_help = ui::quick_start_footer(),
+    about = "Fast YouTube, Twitch VOD & Kick VOD downloader and clipper",
+    arg_required_else_help = true
 )]
 struct Cli {
     #[command(subcommand)]
@@ -287,13 +293,26 @@ async fn cmd_analyze(url: String, cookies: Option<CliBrowser>, as_json: bool) ->
     let settings = AppSettings::load();
     let tc = binaries::detect_toolchain().await;
     if !tc.yt_dlp.is_ready() {
-        eprintln!("Error: yt-dlp is not installed. Run `klipbox-cli engine install` first.");
+        ui::print_error("yt-dlp is not installed.");
+        ui::print_hint("Run `klipbox engine install` to set up yt-dlp, ffmpeg & aria2c automatically.");
         return EXIT_MISSING_ENGINE;
     }
 
     let browser = cookies.map(BrowserCookies::from).unwrap_or(settings.cookies_browser);
+    let spinner = if !as_json {
+        Some(ui::make_spinner(&format!(
+            "Analyzing {} link…",
+            klipbox_core::model::Platform::detect(&url).label()
+        )))
+    } else {
+        None
+    };
+
     match engine::fetch_media_info(url, tc, browser).await {
         Ok(info) => {
+            if let Some(sp) = spinner {
+                sp.finish_and_clear();
+            }
             if as_json {
                 let tiers: Vec<_> = info
                     .video_formats
@@ -325,29 +344,48 @@ async fn cmd_analyze(url: String, cookies: Option<CliBrowser>, as_json: bool) ->
                 });
                 println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_default());
             } else {
-                println!("Title:    {}", info.title);
-                println!("Creator:  {}", info.uploader);
-                println!("Platform: {}", info.platform.label());
+                ui::print_section_header(&info.title, Some(&info.uploader));
+                let mut badges = ui::platform_badge(info.platform);
+                if let Some(live_b) = ui::live_status_badge(info.live_status) {
+                    badges.push(' ');
+                    badges.push_str(&live_b);
+                }
+                ui::print_kv("Source", &badges);
                 if let Some(dur) = info.duration_secs {
-                    println!("Duration: {}", model::format_hms(dur));
+                    ui::print_kv("Duration", &style(model::format_hms(dur)).cyan().to_string());
                 }
-                if let Some(badge) = info.live_status.badge_label() {
-                    println!("Status:   {badge}");
+                if let Some(date) = &info.upload_date {
+                    ui::print_kv("Published", date);
                 }
-                println!("\nAvailable Quality Tiers:");
+                println!("{} {}", style("│").dim(), style("Quality Tiers:").bold().yellow());
                 for fmt in &info.video_formats {
                     let size = fmt
                         .estimated_bytes
                         .map(model::format_bytes)
                         .unwrap_or_else(|| "Unknown size".into());
-                    println!("  - {:<8} ({:<10})  {}", fmt.label, fmt.sublabel, size);
+                    println!(
+                        "{}   {} {:<8} {}  {}",
+                        style("│").dim(),
+                        style("•").yellow(),
+                        style(&fmt.label).bold().white(),
+                        style(format!("({:<9})", fmt.sublabel)).dim(),
+                        style(size).cyan()
+                    );
                 }
+                ui::print_section_footer(Some(&format!(
+                    "Download: klipbox dl \"{}\" -q 1080p",
+                    info.url
+                )));
             }
             EXIT_OK
         }
         Err(err) => {
+            if let Some(sp) = spinner {
+                sp.finish_and_clear();
+            }
             let msg = err.to_string();
-            eprintln!("Error: {msg}");
+            ui::print_error(&msg);
+            ui::print_error_hint(&msg);
             classify_error_exit_code(&msg)
         }
     }
@@ -434,14 +472,28 @@ async fn cmd_download(args: DownloadArgs, multi: Option<Arc<MultiProgress>>) -> 
         .unwrap_or(settings.cookies_browser);
 
     // Fetch metadata so we have title, quality selector, live_status, and size estimate
-    if !args.json && !args.quiet && multi.is_none() {
-        eprintln!("Analyzing {}...", args.url);
-    }
+    let spinner = if !args.json && !args.quiet && multi.is_none() {
+        Some(ui::make_spinner(&format!(
+            "Inspecting {}…",
+            klipbox_core::model::Platform::detect(&args.url).label()
+        )))
+    } else {
+        None
+    };
     let info = match engine::fetch_media_info(args.url.clone(), tc.clone(), cookies).await {
-        Ok(i) => i,
+        Ok(i) => {
+            if let Some(sp) = spinner {
+                sp.finish_and_clear();
+            }
+            i
+        }
         Err(err) => {
+            if let Some(sp) = spinner {
+                sp.finish_and_clear();
+            }
             let msg = err.to_string();
-            eprintln!("Error: {msg}");
+            ui::print_error(&msg);
+            ui::print_error_hint(&msg);
             return classify_error_exit_code(&msg);
         }
     };
@@ -588,20 +640,19 @@ async fn execute_job(
     });
 
     let pb = if !as_json && !quiet {
+        if multi.is_none() {
+            println!(
+                "{} {} {}",
+                ui::platform_badge(job.platform),
+                style(&job.title).bold().white(),
+                style(format!("({})", job.format_badge())).dim()
+            );
+        }
+        let bar = ui::make_download_bar(&job.title);
         let bar = match &multi {
-            Some(m) => m.add(ProgressBar::new(1000)),
-            None => ProgressBar::new(1000),
+            Some(m) => m.add(bar),
+            None => bar,
         };
-        bar.set_style(
-            ProgressStyle::with_template(
-                "{prefix:.bold.cyan} [{bar:32.yellow/blue}] {percent:>3}% | {msg}",
-            )
-            .unwrap_or_else(|_| ProgressStyle::default_bar())
-            .progress_chars("=> "),
-        );
-        let short_title: String = job.title.chars().take(28).collect();
-        bar.set_prefix(short_title);
-        bar.set_message("Connecting...");
         Some(bar)
     } else {
         None
@@ -842,19 +893,30 @@ async fn cmd_queue(action: QueueAction) -> u8 {
                     serde_json::to_string_pretty(&jobs).unwrap_or_else(|_| "[]".into())
                 );
             } else if jobs.is_empty() {
-                println!("Queue is empty.");
+                ui::print_section_header("Download Queue", Some("0 jobs"));
+                println!("{} {}", style("│").dim(), style("Queue is empty.").dim());
+                ui::print_section_footer(Some("Start a download: klipbox dl <URL>"));
             } else {
+                ui::print_section_header(
+                    "Download Queue",
+                    Some(&format!("{} job(s)", jobs.len())),
+                );
                 for j in &jobs {
                     let short = &j.id.to_string()[..8];
                     println!(
-                        "[{short}] {:<12} {:>5.1}%  [{}] {} ({})",
-                        j.status.label(),
+                        "{} {}  {}  {:>5.1}%  {}  {} {}",
+                        style("│").dim(),
+                        style(short).dim(),
+                        ui::status_badge(&j.status),
                         j.progress,
-                        j.platform.label(),
-                        j.title,
-                        j.format_badge()
+                        ui::platform_badge(j.platform),
+                        style(&j.title).white(),
+                        style(format!("({})", j.format_badge())).dim(),
                     );
                 }
+                ui::print_section_footer(Some(
+                    "Resume paused jobs: klipbox queue resume --all",
+                ));
             }
             EXIT_OK
         }
@@ -917,7 +979,9 @@ async fn cmd_queue(action: QueueAction) -> u8 {
                 .filter_map(|j| j.staging_dir.file_name().map(|n| n.to_os_string()))
                 .collect();
             let swept = engine::sweep_orphan_staging_dirs(&protected);
-            println!("Cleaned {removed} finished queue entry(ies) and {swept} orphan temp folder(s).");
+            ui::print_success(&format!(
+                "Cleaned {removed} finished queue entry(ies) and {swept} orphan temp folder(s)."
+            ));
             EXIT_OK
         }
     }
@@ -935,9 +999,17 @@ async fn cmd_engine(action: EngineAction) -> u8 {
                 });
                 println!("{}", serde_json::to_string_pretty(&payload).unwrap_or_default());
             } else {
+                ui::print_section_header("Engine Binaries", Some("AppData & System PATH"));
                 print_binary_state("yt-dlp", &tc.yt_dlp);
                 print_binary_state("ffmpeg", &tc.ffmpeg);
                 print_binary_state("aria2c", &tc.aria2c);
+                let any_missing = !tc.yt_dlp.is_ready() || !tc.ffmpeg.is_ready();
+                let hint = if any_missing {
+                    "Install missing binaries: klipbox engine install"
+                } else {
+                    "Check for updates anytime: klipbox engine update"
+                };
+                ui::print_section_footer(Some(hint));
             }
             EXIT_OK
         }
@@ -1046,13 +1118,21 @@ fn cmd_config(action: ConfigAction) -> u8 {
                     serde_json::to_string_pretty(&settings).unwrap_or_default()
                 );
             } else {
-                println!("download_dir:         {}", settings.download_dir.display());
-                println!("theme:                {}", settings.theme.label());
-                println!("concurrent_fragments: {}", settings.concurrent_fragments);
-                println!("cookies_browser:      {}", settings.cookies_browser.label());
-                println!("disk_space_guard:     {}", settings.disk_space_guard);
-                println!("min_free_space_gb:    {} GB", settings.min_free_space_gb);
-                println!("presets:              {}", settings.presets.len());
+                ui::print_section_header("Klipbox Settings", Some(&runtime::settings_path().display().to_string()));
+                ui::print_kv("Output Folder", &style(settings.download_dir.display()).cyan().to_string());
+                ui::print_kv("Studio Theme", &style(settings.theme.label()).yellow().to_string());
+                ui::print_kv("Concurrency", &format!("{}x parallel fragments", settings.concurrent_fragments));
+                ui::print_kv("Cookies", settings.cookies_browser.label());
+                let disk_guard_text = if settings.disk_space_guard {
+                    format!("Enabled (min {} GB free)", settings.min_free_space_gb)
+                } else {
+                    "Disabled".to_string()
+                };
+                ui::print_kv("Disk Guard", &disk_guard_text);
+                ui::print_kv("Saved Presets", &format!("{} preset(s)", settings.presets.len()));
+                ui::print_section_footer(Some(
+                    "Modify: klipbox config set <key> <value>  ·  Backup: klipbox backup export backup.json",
+                ));
             }
             EXIT_OK
         }
@@ -1061,7 +1141,7 @@ fn cmd_config(action: ConfigAction) -> u8 {
             match apply_config_key(&mut settings, &key, &value) {
                 Ok(()) => {
                     settings.save();
-                    println!("Updated {key} = {value}");
+                    ui::print_success(&format!("Updated {key} = {value}"));
                     EXIT_OK
                 }
                 Err(err) => {
@@ -1080,7 +1160,7 @@ fn cmd_backup(action: BackupAction) -> u8 {
             match KlipboxBackup::export_to_file(&settings, &path) {
                 Ok(()) => {
                     logger::info("CLI", format!("Exported backup to {}", path.display()));
-                    println!("Exported settings & presets to {}", path.display());
+                    ui::print_success(&format!("Exported settings & presets to {}", path.display()));
                     EXIT_OK
                 }
                 Err(err) => {
@@ -1094,10 +1174,10 @@ fn cmd_backup(action: BackupAction) -> u8 {
                 let count = imported.presets.len();
                 imported.save();
                 logger::info("CLI", format!("Imported backup from {}", path.display()));
-                println!(
+                ui::print_success(&format!(
                     "Imported settings & {count} preset(s) from {}",
                     path.display()
-                );
+                ));
                 EXIT_OK
             }
             Err(err) => {
@@ -1248,16 +1328,38 @@ fn print_binary_state(name: &str, state: &BinaryState) {
             version,
             source,
         } => println!(
-            "{name:<8} Ready ({})  v{version}  {}",
-            source.label(),
-            path.display()
+            "{} {:<8} {}  {:<18}  {}  {}",
+            style("│").dim(),
+            style(name).bold().white(),
+            style("● Ready").green().bold(),
+            style(format!("v{version}")).cyan(),
+            style(format!("[{}]", source.label())).dim(),
+            style(path.display()).dim()
         ),
-        BinaryState::Missing => println!("{name:<8} Missing"),
-        BinaryState::Checking => println!("{name:<8} Checking..."),
-        BinaryState::Installing { stage, progress } => {
-            println!("{name:<8} Installing ({stage} {progress:.0}%)")
-        }
-        BinaryState::Error(e) => println!("{name:<8} Error: {e}"),
+        BinaryState::Missing => println!(
+            "{} {:<8} {}",
+            style("│").dim(),
+            style(name).bold().white(),
+            style("○ Missing").red().bold()
+        ),
+        BinaryState::Checking => println!(
+            "{} {:<8} {}",
+            style("│").dim(),
+            style(name).bold().white(),
+            style("… Checking").dim()
+        ),
+        BinaryState::Installing { stage, progress } => println!(
+            "{} {:<8} {}",
+            style("│").dim(),
+            style(name).bold().white(),
+            style(format!("↓ Installing ({stage} {progress:.0}%)")).yellow()
+        ),
+        BinaryState::Error(e) => println!(
+            "{} {:<8} {}",
+            style("│").dim(),
+            style(name).bold().white(),
+            style(format!("✖ Error: {e}")).red()
+        ),
     }
 }
 
