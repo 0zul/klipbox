@@ -1,0 +1,20 @@
+[package]
+name = "klipbox-core"
+version = "1.2.0"
+edition = "2024"
+description = "Shared core download engine, models, binary manager, and utilities for Klipbox"
+license = "MIT"
+repository = "https://github.com/0zul/klipbox"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+directories = "6"
+futures-util = "0.3"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["rt-multi-thread", "process", "io-util", "fs", "sync", "time", "macros"] }
+tracing = "0.1"
+uuid = { version = "1", features = ["v4"] }
+zip = { version = "2", default-features = false, features = ["deflate"] }
