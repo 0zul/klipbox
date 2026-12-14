@@ -1,0 +1,24 @@
+[package]
+name = "klipbox-gui"
+version.workspace = true
+edition.workspace = true
+description = "Klipbox — YouTube Video/Audio Downloader with Twitch & Kick VOD support"
+license.workspace = true
+repository.workspace = true
+
+[[bin]]
+name = "klipbox"
+path = "src/main.rs"
+
+[dependencies]
+klipbox-core = { path = "../klipbox-core" }
+gpui-kit = "0.13.0"
+anyhow = "1"
+chrono = { version = "0.4", features = ["serde"] }
+tokio = { version = "1", features = ["sync"] }
+tracing = "0.1"
+tracing-subscriber = "0.3"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(windows)'.build-dependencies]
+embed-resource = "3"
