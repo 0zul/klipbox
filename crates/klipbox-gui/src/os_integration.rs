@@ -1,6 +1,7 @@
 use crate::logger;
 use crate::model::{DownloadJob, DownloadStatus};
 
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
     ShowWindow,
