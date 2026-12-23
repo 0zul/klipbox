@@ -12,7 +12,7 @@ use crate::model::{
     KlipboxBackup, MediaInfo, MediaMode, Platform, StudioTheme, TrimRange, VerticalExport,
     VideoContainer,
 };
-use crate::os_integration::{self, TaskbarState};
+use crate::os_integration::{self, TaskbarState, TrayAction};
 use crate::runtime;
 use crate::theme::{self, Palette, STUDIO_FONT, platform_border, platform_tint};
 use crate::updater::{self, AppUpdateState};
@@ -93,6 +93,7 @@ pub struct KlipboxApp {
 
     // Settings state
     pub download_dir_input: Entity<InputState>,
+    pub custom_filename_input: Entity<InputState>,
 
     // Queue & History
     pub jobs: Vec<DownloadJob>,
@@ -150,6 +151,13 @@ impl KlipboxApp {
             s.set_value(download_dir_str, window, cx);
             s
         });
+        let custom_tmpl_str = settings.custom_filename_template.clone();
+        let custom_filename_input = cx.new(|cx| {
+            let mut s = InputState::new(window, cx)
+                .placeholder("%(uploader)s - %(title)s [%(height)sp]");
+            s.set_value(custom_tmpl_str, window, cx);
+            s
+        });
 
         let mut subscriptions = Vec::new();
         subscriptions.push(cx.subscribe_in(
@@ -197,8 +205,34 @@ impl KlipboxApp {
             }
             model::save_queue(&snapshot);
             os_integration::set_taskbar_progress(TaskbarState::None);
+            os_integration::shutdown_system_tray();
             async {}
         }));
+
+        let mut tray_rx = os_integration::init_system_tray(settings.system_tray);
+        cx.spawn(async move |this, cx| {
+            while let Some(action) = tray_rx.recv().await {
+                let _ = this.update(cx, |this, cx| match action {
+                    TrayAction::ShowWindow => {
+                        os_integration::show_main_window_from_tray();
+                        cx.notify();
+                    }
+                    TrayAction::HideWindow => {
+                        os_integration::hide_main_window_to_tray();
+                    }
+                    TrayAction::PauseAll => {
+                        this.pause_all_jobs(cx);
+                    }
+                    TrayAction::ResumeAll => {
+                        this.resume_all_jobs(cx);
+                    }
+                    TrayAction::Quit => {
+                        cx.quit();
+                    }
+                });
+            }
+        })
+        .detach();
 
         let app = Self {
             active_tab: NavTab::Studio,
@@ -219,6 +253,7 @@ impl KlipboxApp {
             trim_start_input,
             trim_end_input,
             download_dir_input,
+            custom_filename_input,
             jobs,
             control_senders: HashMap::new(),
             history,
@@ -891,6 +926,11 @@ impl KlipboxApp {
             },
             is_live: info.is_live,
             live_status: info.live_status,
+            filename_template: model::resolve_filename_template(
+                self.settings.filename_template,
+                &self.settings.custom_filename_template,
+                trim.is_some(),
+            ),
             progress: 0.0,
             speed: "—".into(),
             eta: "—".into(),
@@ -1049,12 +1089,49 @@ impl KlipboxApp {
     }
 
     pub fn sync_taskbar_progress(&self) {
+        if self.settings.system_tray {
+            os_integration::update_tray_tooltip(&os_integration::format_tray_tooltip(&self.jobs));
+        }
         if !self.settings.taskbar_progress {
             os_integration::set_taskbar_progress(TaskbarState::None);
             return;
         }
         let state = os_integration::compute_aggregate_taskbar_state(&self.jobs);
         os_integration::set_taskbar_progress(state);
+    }
+
+    pub fn pause_all_jobs(&mut self, cx: &mut Context<Self>) {
+        let running_ids: Vec<Uuid> = self
+            .jobs
+            .iter()
+            .filter(|j| j.status.is_running())
+            .map(|j| j.id)
+            .collect();
+        for id in running_ids {
+            self.pause_job(id, cx);
+        }
+    }
+
+    pub fn resume_all_jobs(&mut self, cx: &mut Context<Self>) {
+        let paused_ids: Vec<Uuid> = self
+            .jobs
+            .iter()
+            .filter(|j| matches!(j.status, DownloadStatus::Paused))
+            .map(|j| j.id)
+            .collect();
+        for id in paused_ids {
+            self.resume_job(id, cx);
+        }
+    }
+
+    pub fn apply_custom_filename_template(&mut self, cx: &mut Context<Self>) {
+        let raw = self.custom_filename_input.read(cx).value().trim().to_string();
+        if !raw.is_empty() {
+            self.settings.custom_filename_template = raw;
+            self.settings.save();
+            self.status_banner = Some(("Custom filename template saved.".into(), false));
+            cx.notify();
+        }
     }
 
     fn persist_queue(&mut self) {
