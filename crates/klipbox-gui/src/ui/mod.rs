@@ -12,6 +12,7 @@ use crate::model::{
     KlipboxBackup, MediaInfo, MediaMode, Platform, StudioTheme, TrimRange, VerticalExport,
     VideoContainer,
 };
+use crate::os_integration::{self, TaskbarState};
 use crate::runtime;
 use crate::theme::{self, Palette, STUDIO_FONT, platform_border, platform_tint};
 use crate::updater::{self, AppUpdateState};
@@ -195,6 +196,7 @@ impl KlipboxApp {
                 }
             }
             model::save_queue(&snapshot);
+            os_integration::set_taskbar_progress(TaskbarState::None);
             async {}
         }));
 
@@ -925,6 +927,7 @@ impl KlipboxApp {
         job.eta = "—".into();
         let job_clone = job.clone();
         self.persist_queue();
+        self.sync_taskbar_progress();
 
         let (control_tx, control_rx) = watch::channel(ControlSignal::Running);
         self.control_senders.insert(job_id, control_tx);
@@ -944,6 +947,8 @@ impl KlipboxApp {
                 let _ = this.update(cx, |this, cx| {
                     let mut persist_immediate = false;
                     let mut persist_throttled = false;
+                    let mut sync_taskbar = false;
+                    let mut notify_payload: Option<(String, String)> = None;
 
                     if let Some(job) = this.jobs.iter_mut().find(|j| j.id == job_id) {
                         match evt {
@@ -965,6 +970,7 @@ impl KlipboxApp {
                                 job.eta = eta;
                                 job.total_size = total_size;
                                 persist_throttled = true;
+                                sync_taskbar = true;
                             }
                             DownloadEvent::PostProcessing => {
                                 job.status = DownloadStatus::PostProcessing;
@@ -972,6 +978,7 @@ impl KlipboxApp {
                                 job.speed = "Processing".into();
                                 job.eta = "Almost done".into();
                                 persist_immediate = true;
+                                sync_taskbar = true;
                             }
                             DownloadEvent::Paused => {
                                 job.status = DownloadStatus::Paused;
@@ -979,6 +986,7 @@ impl KlipboxApp {
                                 job.eta = "—".into();
                                 this.control_senders.remove(&job_id);
                                 persist_immediate = true;
+                                sync_taskbar = true;
                             }
                             DownloadEvent::Completed { output_path } => {
                                 job.status = DownloadStatus::Completed;
@@ -986,18 +994,28 @@ impl KlipboxApp {
                                 job.speed = "Done".into();
                                 job.eta = "0s".into();
                                 job.output_path = output_path;
+                                notify_payload = Some((
+                                    "Download Complete".to_string(),
+                                    format!("{} ({}) is ready.", job.title, job.format_badge()),
+                                ));
                                 let entry = HistoryEntry::from_job(job);
                                 this.history.insert(0, entry);
                                 model::save_history(&this.history);
                                 this.control_senders.remove(&job_id);
                                 persist_immediate = true;
+                                sync_taskbar = true;
                             }
                             DownloadEvent::Failed(msg) => {
+                                notify_payload = Some((
+                                    "Download Failed".to_string(),
+                                    format!("{} — {}", job.title, msg),
+                                ));
                                 job.status = DownloadStatus::Failed(msg);
                                 job.speed = "—".into();
                                 job.eta = "—".into();
                                 this.control_senders.remove(&job_id);
                                 persist_immediate = true;
+                                sync_taskbar = true;
                             }
                             DownloadEvent::Cancelled => {
                                 job.status = DownloadStatus::Cancelled;
@@ -1005,6 +1023,7 @@ impl KlipboxApp {
                                 job.eta = "—".into();
                                 this.control_senders.remove(&job_id);
                                 persist_immediate = true;
+                                sync_taskbar = true;
                             }
                         }
                     }
@@ -1014,11 +1033,28 @@ impl KlipboxApp {
                     } else if persist_throttled {
                         this.persist_queue_throttled();
                     }
+                    if sync_taskbar {
+                        this.sync_taskbar_progress();
+                    }
+                    if let Some((title, body)) = notify_payload
+                        && this.settings.desktop_notifications
+                    {
+                        os_integration::send_desktop_notification(title, body);
+                    }
                     cx.notify();
                 });
             }
         })
         .detach();
+    }
+
+    pub fn sync_taskbar_progress(&self) {
+        if !self.settings.taskbar_progress {
+            os_integration::set_taskbar_progress(TaskbarState::None);
+            return;
+        }
+        let state = os_integration::compute_aggregate_taskbar_state(&self.jobs);
+        os_integration::set_taskbar_progress(state);
     }
 
     fn persist_queue(&mut self) {
@@ -1042,6 +1078,7 @@ impl KlipboxApp {
             job.eta = "—".into();
         }
         model::save_queue(&self.jobs);
+        self.sync_taskbar_progress();
         cx.notify();
     }
 
@@ -1077,6 +1114,7 @@ impl KlipboxApp {
                 });
             }
         }
+        self.sync_taskbar_progress();
         cx.notify();
     }
 
