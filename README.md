@@ -6,6 +6,7 @@
 
 **A native, GPU-accelerated YouTube Video/Audio, Twitch VOD, and Kick VOD downloader & clipper built with Rust and GPUI.**
 
+[![Website](https://img.shields.io/badge/Website-0zul.github.io%2Fklipbox-FF6B35?style=for-the-badge)](https://0zul.github.io/klipbox/)
 [![Version](https://img.shields.io/badge/version-1.1.0-FF6B35?style=for-the-badge)](Cargo.toml)
 [![License](https://img.shields.io/badge/License-MIT-22C55E?style=for-the-badge)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-2024-DEA584?style=for-the-badge&logo=rust&logoColor=white)](https://www.rust-lang.org/)

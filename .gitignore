@@ -1,5 +1,7 @@
 /target
 /dist
+/website/node_modules
+/website/dist
 **/*.rs.bk
 *.pdb
 .DS_Store
