@@ -594,6 +594,11 @@ async fn cmd_download(args: DownloadArgs, multi: Option<Arc<MultiProgress>>) -> 
         },
         is_live: info.is_live,
         live_status: info.live_status,
+        filename_template: model::resolve_filename_template(
+            settings.filename_template,
+            &settings.custom_filename_template,
+            trim.is_some(),
+        ),
         progress: 0.0,
         speed: "—".into(),
         eta: "—".into(),
