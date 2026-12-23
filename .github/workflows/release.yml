@@ -68,28 +68,16 @@ jobs:
           path: dist/*
 
   build-macos:
-    name: macOS (${{ matrix.arch_label }})
-    runs-on: ${{ matrix.runner }}
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - runner: macos-15
-            target: aarch64-apple-darwin
-            arch_label: arm64
-            run_tests: true
-          - runner: macos-15
-            target: x86_64-apple-darwin
-            arch_label: x64
-            run_tests: false
+    name: macOS (arm64 + x64)
+    runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.target }}
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          shared-key: "release-macos-${{ matrix.arch_label }}"
+          shared-key: "release-macos-universal"
           cache-on-failure: true
 
       - name: Extract version
@@ -98,27 +86,18 @@ jobs:
           VER=$(grep -m1 '^version' Cargo.toml | sed -E 's/.*"([^"]+)".*/\1/')
           echo "version=$VER" >> "$GITHUB_OUTPUT"
 
-      - name: Run tests & build release
+      - name: Run tests & build arm64 + x64 releases
         run: |
-          if [ "${{ matrix.run_tests }}" = "true" ]; then
-            cargo test --release --workspace --target ${{ matrix.target }}
-          fi
-          cargo build --release --workspace --target ${{ matrix.target }}
+          cargo test --release --workspace --target aarch64-apple-darwin
+          cargo build --release --workspace --target aarch64-apple-darwin
+          cargo build --release --workspace --target x86_64-apple-darwin
 
-      - name: Assemble Klipbox.app & DMG
+      - name: Assemble Klipbox.app, DMGs & SHA-256 Checksums
         run: |
           VER="${{ steps.meta.outputs.version }}"
-          APP="dist/Klipbox.app"
-          mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin" dist
-          cp "target/${{ matrix.target }}/release/klipbox" "$APP/Contents/MacOS/klipbox"
-          chmod +x "$APP/Contents/MacOS/klipbox"
-          cp "target/${{ matrix.target }}/release/klipbox-cli" "$APP/Contents/Resources/bin/klipbox-cli"
-          cp packaging/unix/klipbox.sh "$APP/Contents/Resources/bin/klipbox"
-          chmod +x "$APP/Contents/Resources/bin/klipbox-cli" "$APP/Contents/Resources/bin/klipbox"
-          cp LICENSE "$APP/Contents/Resources/LICENSE"
-          sed "s/{{VERSION}}/$VER/g" packaging/macos/Info.plist.template > "$APP/Contents/Info.plist"
+          mkdir -p dist
 
-          # Generate AppIcon.icns from assets/icon.png
+          # Generate AppIcon.icns once from assets/icon.png
           ICONSET="dist/AppIcon.iconset"
           mkdir -p "$ICONSET"
           for sz in 16 32 128 256; do
@@ -126,29 +105,46 @@ jobs:
             sz2=$((sz * 2))
             sips -z $sz2 $sz2 assets/icon.png --out "$ICONSET/icon_${sz}x${sz}@2x.png" >/dev/null
           done
-          iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/AppIcon.icns"
+          iconutil -c icns "$ICONSET" -o "dist/AppIcon.icns"
           rm -rf "$ICONSET"
 
-          # Ad-hoc sign so Apple Silicon runs cleanly after quarantine removal
-          codesign --force --deep --sign - "$APP"
+          for pair in "aarch64-apple-darwin:arm64" "x86_64-apple-darwin:x64"; do
+            TARGET="${pair%%:*}"
+            ARCH="${pair##*:}"
+            APP="dist/Klipbox.app"
+            rm -rf "$APP"
+            mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/bin"
+            cp "target/${TARGET}/release/klipbox" "$APP/Contents/MacOS/klipbox"
+            chmod +x "$APP/Contents/MacOS/klipbox"
+            cp "target/${TARGET}/release/klipbox-cli" "$APP/Contents/Resources/bin/klipbox-cli"
+            cp packaging/unix/klipbox.sh "$APP/Contents/Resources/bin/klipbox"
+            chmod +x "$APP/Contents/Resources/bin/klipbox-cli" "$APP/Contents/Resources/bin/klipbox"
+            cp LICENSE "$APP/Contents/Resources/LICENSE"
+            cp "dist/AppIcon.icns" "$APP/Contents/Resources/AppIcon.icns"
+            sed "s/{{VERSION}}/$VER/g" packaging/macos/Info.plist.template > "$APP/Contents/Info.plist"
 
-          # Create compressed DMG with Applications symlink
-          STAGE="dist/dmg-stage"
-          mkdir -p "$STAGE"
-          cp -R "$APP" "$STAGE/"
-          cp LICENSE "$STAGE/LICENSE"
-          ln -s /Applications "$STAGE/Applications"
-          hdiutil create -volname "Klipbox $VER" -srcfolder "$STAGE" -ov -format UDZO \
-            "dist/Klipbox-v${VER}-macos-${{ matrix.arch_label }}.dmg"
-          rm -rf "$STAGE" "$APP"
+            # Ad-hoc sign so Apple Silicon runs cleanly after quarantine removal
+            codesign --force --deep --sign - "$APP"
 
-          # Generate SHA-256 checksum file for macOS DMG
-          (cd dist && shasum -a 256 "Klipbox-v${VER}-macos-${{ matrix.arch_label }}.dmg" \
-            > "Klipbox-v${VER}-macos-${{ matrix.arch_label }}.sha256.txt")
+            # Create compressed DMG with Applications symlink
+            STAGE="dist/dmg-stage"
+            rm -rf "$STAGE"
+            mkdir -p "$STAGE"
+            cp -R "$APP" "$STAGE/"
+            cp LICENSE "$STAGE/LICENSE"
+            ln -s /Applications "$STAGE/Applications"
+            DMG="Klipbox-v${VER}-macos-${ARCH}.dmg"
+            hdiutil create -volname "Klipbox $VER" -srcfolder "$STAGE" -ov -format UDZO "dist/${DMG}"
+            rm -rf "$STAGE" "$APP"
+
+            # Generate SHA-256 checksum file for this macOS DMG
+            (cd dist && shasum -a 256 "${DMG}" > "Klipbox-v${VER}-macos-${ARCH}.sha256.txt")
+          done
+          rm -f "dist/AppIcon.icns"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: klipbox-macos-${{ matrix.arch_label }}
+          name: klipbox-macos
           path: dist/*
 
   build-linux:
