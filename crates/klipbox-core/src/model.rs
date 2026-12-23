@@ -349,6 +349,91 @@ impl DownloadStatus {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum FilenameTemplate {
+    #[default]
+    TitleOnly,
+    CreatorTitle,
+    DateTitle,
+    DateCreatorTitleQuality,
+    Custom,
+}
+
+impl FilenameTemplate {
+    pub const ALL: [FilenameTemplate; 5] = [
+        FilenameTemplate::TitleOnly,
+        FilenameTemplate::CreatorTitle,
+        FilenameTemplate::DateTitle,
+        FilenameTemplate::DateCreatorTitleQuality,
+        FilenameTemplate::Custom,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            FilenameTemplate::TitleOnly => "Title Only",
+            FilenameTemplate::CreatorTitle => "Creator - Title",
+            FilenameTemplate::DateTitle => "Date - Title",
+            FilenameTemplate::DateCreatorTitleQuality => "Date - Creator - Title [Quality]",
+            FilenameTemplate::Custom => "Custom Template",
+        }
+    }
+
+    pub fn yt_dlp_stem(self, custom: &str) -> String {
+        match self {
+            FilenameTemplate::TitleOnly => "%(title)s".to_string(),
+            FilenameTemplate::CreatorTitle => "%(uploader)s - %(title)s".to_string(),
+            FilenameTemplate::DateTitle => "%(upload_date)s - %(title)s".to_string(),
+            FilenameTemplate::DateCreatorTitleQuality => {
+                "%(upload_date)s - %(uploader)s - %(title)s [%(height)sp]".to_string()
+            }
+            FilenameTemplate::Custom => {
+                let trimmed = custom.trim();
+                if trimmed.is_empty() {
+                    "%(title)s".to_string()
+                } else {
+                    trimmed
+                        .strip_suffix(".%(ext)s")
+                        .unwrap_or(trimmed)
+                        .to_string()
+                }
+            }
+        }
+    }
+
+    pub fn preview(self, custom: &str) -> String {
+        let stem = self.yt_dlp_stem(custom);
+        let rendered = stem
+            .replace("%(title)s", "Stream Highlights")
+            .replace("%(uploader)s", "Creator")
+            .replace("%(upload_date)s", "20261223")
+            .replace("%(height)sp", "1080p")
+            .replace("%(height)s", "1080")
+            .replace("%(id)s", "dQw4w9WgXcQ");
+        format!("{rendered}.mp4")
+    }
+}
+
+pub fn resolve_filename_template(
+    template: FilenameTemplate,
+    custom: &str,
+    trimmed: bool,
+) -> String {
+    let stem = template.yt_dlp_stem(custom);
+    if trimmed {
+        format!("{stem} [%(section_start)s-%(section_end)s].%(ext)s")
+    } else {
+        format!("{stem}.%(ext)s")
+    }
+}
+
+fn default_custom_filename_template() -> String {
+    "%(uploader)s - %(title)s [%(height)sp]".to_string()
+}
+
+fn default_job_filename_template() -> String {
+    "%(title)s.%(ext)s".to_string()
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[allow(dead_code)]
 pub struct DownloadJob {
@@ -382,6 +467,8 @@ pub struct DownloadJob {
     pub is_live: bool,
     #[serde(default)]
     pub live_status: LiveStatus,
+    #[serde(default = "default_job_filename_template")]
+    pub filename_template: String,
     pub progress: f32,
     pub speed: String,
     pub eta: String,
@@ -610,6 +697,12 @@ pub struct AppSettings {
     pub desktop_notifications: bool,
     #[serde(default = "default_true")]
     pub taskbar_progress: bool,
+    #[serde(default = "default_true")]
+    pub system_tray: bool,
+    #[serde(default)]
+    pub filename_template: FilenameTemplate,
+    #[serde(default = "default_custom_filename_template")]
+    pub custom_filename_template: String,
     #[serde(default = "default_presets")]
     pub presets: Vec<DownloadPreset>,
 }
@@ -632,6 +725,9 @@ impl Default for AppSettings {
             min_free_space_gb: default_disk_reserve_gb(),
             desktop_notifications: true,
             taskbar_progress: true,
+            system_tray: true,
+            filename_template: FilenameTemplate::TitleOnly,
+            custom_filename_template: default_custom_filename_template(),
             presets: default_presets(),
         }
     }
@@ -1029,5 +1125,25 @@ mod tests {
         assert_eq!(restored.min_free_space_gb, 5);
         assert_eq!(restored.concurrent_fragments, 12);
         assert_eq!(restored.presets.len(), settings.presets.len());
+    }
+
+    #[test]
+    fn resolves_filename_templates_with_and_without_trim() {
+        assert_eq!(
+            resolve_filename_template(FilenameTemplate::TitleOnly, "", false),
+            "%(title)s.%(ext)s"
+        );
+        assert_eq!(
+            resolve_filename_template(FilenameTemplate::CreatorTitle, "", true),
+            "%(uploader)s - %(title)s [%(section_start)s-%(section_end)s].%(ext)s"
+        );
+        assert_eq!(
+            resolve_filename_template(FilenameTemplate::Custom, "%(id)s-%(title)s.%(ext)s", false),
+            "%(id)s-%(title)s.%(ext)s"
+        );
+        assert_eq!(
+            resolve_filename_template(FilenameTemplate::Custom, "   ", false),
+            "%(title)s.%(ext)s"
+        );
     }
 }
