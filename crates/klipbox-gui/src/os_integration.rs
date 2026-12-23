@@ -614,6 +614,7 @@ mod macos_dock {
     use super::TaskbarState;
     use std::ffi::{CString, c_char, c_void};
 
+    #[link(name = "objc")]
     unsafe extern "C" {
         fn objc_getClass(name: *const c_char) -> *mut c_void;
         fn sel_registerName(name: *const c_char) -> *mut c_void;
