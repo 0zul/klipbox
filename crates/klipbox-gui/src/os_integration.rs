@@ -1,6 +1,15 @@
 use crate::logger;
 use crate::model::{DownloadJob, DownloadStatus};
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrayAction {
+    ShowWindow,
+    HideWindow,
+    PauseAll,
+    ResumeAll,
+    Quit,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum TaskbarState {
     None,
@@ -44,6 +53,75 @@ pub fn compute_aggregate_taskbar_state(jobs: &[DownloadJob]) -> TaskbarState {
     }
 
     TaskbarState::None
+}
+
+/// Formats a concise tray hover tooltip reflecting active queue progress.
+pub fn format_tray_tooltip(jobs: &[DownloadJob]) -> String {
+    let running: Vec<&DownloadJob> = jobs
+        .iter()
+        .filter(|j| {
+            matches!(
+                j.status,
+                DownloadStatus::Queued | DownloadStatus::Downloading | DownloadStatus::PostProcessing
+            )
+        })
+        .collect();
+    if !running.is_empty() {
+        let sum: f32 = running.iter().map(|j| j.progress.clamp(0.0, 100.0)).sum();
+        let avg = sum / running.len() as f32;
+        return format!(
+            "Klipbox — Downloading {} item(s) · {:.0}%",
+            running.len(),
+            avg
+        );
+    }
+    let paused_count = jobs
+        .iter()
+        .filter(|j| matches!(j.status, DownloadStatus::Paused))
+        .count();
+    if paused_count > 0 {
+        return format!("Klipbox — {paused_count} paused download(s)");
+    }
+    "Klipbox — Media Studio".to_string()
+}
+
+/// Starts the native System Tray icon & menu (Windows) and returns a receiver for tray actions.
+pub fn init_system_tray(enabled: bool) -> tokio::sync::mpsc::UnboundedReceiver<TrayAction> {
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    #[cfg(target_os = "windows")]
+    win_tray::init(enabled, tx);
+    #[cfg(not(target_os = "windows"))]
+    let _ = (enabled, tx);
+    rx
+}
+
+pub fn set_system_tray_enabled(enabled: bool) {
+    #[cfg(target_os = "windows")]
+    win_tray::set_enabled(enabled);
+    #[cfg(not(target_os = "windows"))]
+    let _ = enabled;
+}
+
+pub fn update_tray_tooltip(text: &str) {
+    #[cfg(target_os = "windows")]
+    win_tray::set_tooltip(text);
+    #[cfg(not(target_os = "windows"))]
+    let _ = text;
+}
+
+pub fn hide_main_window_to_tray() {
+    #[cfg(target_os = "windows")]
+    win_tray::hide_main_window();
+}
+
+pub fn show_main_window_from_tray() {
+    #[cfg(target_os = "windows")]
+    win_tray::show_main_window();
+}
+
+pub fn shutdown_system_tray() {
+    #[cfg(target_os = "windows")]
+    win_tray::shutdown();
 }
 
 /// Sends a native OS desktop notification (Windows Toast, macOS Notification Center, Linux libnotify).
@@ -179,6 +257,358 @@ mod win_taskbar {
     }
 }
 
+#[cfg(target_os = "windows")]
+mod win_tray {
+    use super::TrayAction;
+    use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+    use std::sync::{Mutex, OnceLock};
+    use tokio::sync::mpsc::UnboundedSender;
+    use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, WPARAM};
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::UI::Shell::{
+        NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
+        Shell_NotifyIconW,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+        DispatchMessageW, EnumWindows, GetCursorPos, GetMessageW, GetWindowThreadProcessId,
+        HICON, HWND_MESSAGE, IDI_APPLICATION, IsWindowVisible, LoadIconW, MF_SEPARATOR, MF_STRING,
+        MSG, PostMessageW, RegisterClassW, SW_HIDE, SW_RESTORE, SW_SHOW, SetForegroundWindow,
+        ShowWindow, TPM_BOTTOMALIGN, TPM_LEFTALIGN, TPM_RETURNCMD, TrackPopupMenu,
+        TranslateMessage, WM_APP, WM_LBUTTONDBLCLK, WM_LBUTTONUP, WM_RBUTTONUP, WNDCLASSW,
+    };
+    use windows::core::{BOOL, PCWSTR, w};
+
+    const WM_TRAY_CALLBACK: u32 = WM_APP + 1;
+    const WM_TRAY_CMD: u32 = WM_APP + 2;
+
+    const CMD_SHOW: usize = 1001;
+    const CMD_HIDE: usize = 1002;
+    const CMD_PAUSE_ALL: usize = 1003;
+    const CMD_RESUME_ALL: usize = 1004;
+    const CMD_QUIT: usize = 1005;
+
+    const ACTION_UPDATE_TIP: usize = 1;
+    const ACTION_ENABLE: usize = 2;
+    const ACTION_DISABLE: usize = 3;
+    const ACTION_SHUTDOWN: usize = 4;
+
+    static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
+    static MAIN_HWND_CACHE: AtomicIsize = AtomicIsize::new(0);
+    static TRAY_VISIBLE: AtomicBool = AtomicBool::new(false);
+    static ACTION_TX: OnceLock<UnboundedSender<TrayAction>> = OnceLock::new();
+    static TOOLTIP_TEXT: OnceLock<Mutex<String>> = OnceLock::new();
+
+    pub fn init(enabled: bool, tx: UnboundedSender<TrayAction>) {
+        let _ = ACTION_TX.set(tx);
+        let _ = TOOLTIP_TEXT.set(Mutex::new("Klipbox — Media Studio".to_string()));
+
+        std::thread::spawn(move || unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let class_name = w!("KlipboxTrayHiddenClass");
+            let wc = WNDCLASSW {
+                lpfnWndProc: Some(tray_wnd_proc),
+                hInstance: hinst.into(),
+                lpszClassName: class_name,
+                ..Default::default()
+            };
+            RegisterClassW(&wc);
+
+            let Ok(hwnd) = CreateWindowExW(
+                Default::default(),
+                class_name,
+                w!("KlipboxTray"),
+                Default::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                Some(hinst.into()),
+                None,
+            ) else {
+                return;
+            };
+
+            TRAY_HWND.store(hwnd.0 as isize, Ordering::SeqCst);
+
+            if enabled {
+                add_icon(hwnd);
+            }
+
+            let mut msg = MSG::default();
+            while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+
+            remove_icon(hwnd);
+        });
+    }
+
+    pub fn set_enabled(enabled: bool) {
+        let raw = TRAY_HWND.load(Ordering::SeqCst);
+        if raw != 0 {
+            let cmd = if enabled { ACTION_ENABLE } else { ACTION_DISABLE };
+            unsafe {
+                let _ = PostMessageW(Some(HWND(raw as _)), WM_TRAY_CMD, WPARAM(cmd), LPARAM(0));
+            }
+        }
+    }
+
+    pub fn set_tooltip(text: &str) {
+        if let Some(lock) = TOOLTIP_TEXT.get()
+            && let Ok(mut guard) = lock.lock()
+        {
+            *guard = text.to_string();
+        }
+        let raw = TRAY_HWND.load(Ordering::SeqCst);
+        if raw != 0 && TRAY_VISIBLE.load(Ordering::Relaxed) {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(raw as _)),
+                    WM_TRAY_CMD,
+                    WPARAM(ACTION_UPDATE_TIP),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+
+    pub fn hide_main_window() {
+        if let Some(hwnd) = find_or_cached_main_hwnd() {
+            MAIN_HWND_CACHE.store(hwnd.0 as isize, Ordering::SeqCst);
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_HIDE);
+            }
+        }
+    }
+
+    pub fn show_main_window() {
+        if let Some(hwnd) = find_or_cached_main_hwnd() {
+            unsafe {
+                let _ = ShowWindow(hwnd, SW_SHOW);
+                let _ = ShowWindow(hwnd, SW_RESTORE);
+                let _ = SetForegroundWindow(hwnd);
+            }
+        }
+    }
+
+    pub fn shutdown() {
+        let raw = TRAY_HWND.load(Ordering::SeqCst);
+        if raw != 0 {
+            unsafe {
+                let _ = PostMessageW(
+                    Some(HWND(raw as _)),
+                    WM_TRAY_CMD,
+                    WPARAM(ACTION_SHUTDOWN),
+                    LPARAM(0),
+                );
+            }
+        }
+    }
+
+    fn find_or_cached_main_hwnd() -> Option<HWND> {
+        struct Search {
+            pid: u32,
+            tray_hwnd: isize,
+            found: Option<HWND>,
+        }
+
+        unsafe extern "system" fn enum_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            unsafe {
+                let s = &mut *(lparam.0 as *mut Search);
+                if hwnd.0 as isize == s.tray_hwnd {
+                    return BOOL(1);
+                }
+                let mut pid = 0u32;
+                GetWindowThreadProcessId(hwnd, Some(&mut pid));
+                if pid == s.pid && IsWindowVisible(hwnd).as_bool() {
+                    s.found = Some(hwnd);
+                    return BOOL(0);
+                }
+                BOOL(1)
+            }
+        }
+
+        let mut search = Search {
+            pid: std::process::id(),
+            tray_hwnd: TRAY_HWND.load(Ordering::SeqCst),
+            found: None,
+        };
+        unsafe {
+            let _ = EnumWindows(Some(enum_proc), LPARAM(&mut search as *mut Search as isize));
+        }
+        if let Some(h) = search.found {
+            MAIN_HWND_CACHE.store(h.0 as isize, Ordering::SeqCst);
+            return Some(h);
+        }
+        let cached = MAIN_HWND_CACHE.load(Ordering::SeqCst);
+        if cached != 0 {
+            Some(HWND(cached as _))
+        } else {
+            None
+        }
+    }
+
+    unsafe fn build_nid(hwnd: HWND) -> NOTIFYICONDATAW {
+        unsafe {
+            let hinst = GetModuleHandleW(None).unwrap_or_default();
+            let icon: HICON = LoadIconW(Some(hinst.into()), PCWSTR(1usize as *const u16))
+                .or_else(|_| LoadIconW(None, IDI_APPLICATION))
+                .unwrap_or_default();
+
+            let mut nid = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: hwnd,
+                uID: 1,
+                uFlags: NIF_MESSAGE | NIF_ICON | NIF_TIP,
+                uCallbackMessage: WM_TRAY_CALLBACK,
+                hIcon: icon,
+                ..Default::default()
+            };
+
+            let tip = TOOLTIP_TEXT
+                .get()
+                .and_then(|m| m.lock().ok())
+                .map(|g| g.clone())
+                .unwrap_or_else(|| "Klipbox — Media Studio".to_string());
+            let encoded: Vec<u16> = tip.encode_utf16().take(127).collect();
+            for (i, ch) in encoded.into_iter().enumerate() {
+                nid.szTip[i] = ch;
+            }
+            nid
+        }
+    }
+
+    unsafe fn add_icon(hwnd: HWND) {
+        if TRAY_VISIBLE.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        unsafe {
+            let nid = build_nid(hwnd);
+            let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+        }
+    }
+
+    unsafe fn modify_icon_tip(hwnd: HWND) {
+        if !TRAY_VISIBLE.load(Ordering::Relaxed) {
+            return;
+        }
+        unsafe {
+            let nid = build_nid(hwnd);
+            let _ = Shell_NotifyIconW(NIM_MODIFY, &nid);
+        }
+    }
+
+    unsafe fn remove_icon(hwnd: HWND) {
+        if !TRAY_VISIBLE.swap(false, Ordering::SeqCst) {
+            return;
+        }
+        unsafe {
+            let nid = NOTIFYICONDATAW {
+                cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32,
+                hWnd: hwnd,
+                uID: 1,
+                ..Default::default()
+            };
+            let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+        }
+    }
+
+    unsafe fn show_context_menu(hwnd: HWND) {
+        unsafe {
+            let Ok(menu) = CreatePopupMenu() else {
+                return;
+            };
+            let _ = AppendMenuW(menu, MF_STRING, CMD_SHOW, w!("Open Klipbox"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_HIDE, w!("Hide to Tray"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, CMD_PAUSE_ALL, w!("Pause All Downloads"));
+            let _ = AppendMenuW(menu, MF_STRING, CMD_RESUME_ALL, w!("Resume All Downloads"));
+            let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
+            let _ = AppendMenuW(menu, MF_STRING, CMD_QUIT, w!("Quit Klipbox"));
+
+            let mut pt = POINT::default();
+            let _ = GetCursorPos(&mut pt);
+            let _ = SetForegroundWindow(hwnd);
+            let cmd = TrackPopupMenu(
+                menu,
+                TPM_LEFTALIGN | TPM_BOTTOMALIGN | TPM_RETURNCMD,
+                pt.x,
+                pt.y,
+                Some(0),
+                hwnd,
+                None,
+            );
+            let _ = DestroyMenu(menu);
+
+            let action = match cmd.0 as usize {
+                CMD_SHOW => {
+                    show_main_window();
+                    Some(TrayAction::ShowWindow)
+                }
+                CMD_HIDE => {
+                    hide_main_window();
+                    Some(TrayAction::HideWindow)
+                }
+                CMD_PAUSE_ALL => Some(TrayAction::PauseAll),
+                CMD_RESUME_ALL => Some(TrayAction::ResumeAll),
+                CMD_QUIT => Some(TrayAction::Quit),
+                _ => None,
+            };
+            if let Some(act) = action
+                && let Some(tx) = ACTION_TX.get()
+            {
+                let _ = tx.send(act);
+            }
+        }
+    }
+
+    unsafe extern "system" fn tray_wnd_proc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        unsafe {
+            match msg {
+                WM_TRAY_CALLBACK => {
+                    let event = (lparam.0 & 0xFFFF) as u32;
+                    match event {
+                        WM_LBUTTONUP | WM_LBUTTONDBLCLK => {
+                            show_main_window();
+                            if let Some(tx) = ACTION_TX.get() {
+                                let _ = tx.send(TrayAction::ShowWindow);
+                            }
+                        }
+                        WM_RBUTTONUP => {
+                            show_context_menu(hwnd);
+                        }
+                        _ => {}
+                    }
+                    LRESULT(0)
+                }
+                WM_TRAY_CMD => {
+                    match wparam.0 {
+                        ACTION_UPDATE_TIP => modify_icon_tip(hwnd),
+                        ACTION_ENABLE => add_icon(hwnd),
+                        ACTION_DISABLE => remove_icon(hwnd),
+                        ACTION_SHUTDOWN => {
+                            remove_icon(hwnd);
+                            windows::Win32::UI::WindowsAndMessaging::PostQuitMessage(0);
+                        }
+                        _ => {}
+                    }
+                    LRESULT(0)
+                }
+                _ => DefWindowProcW(hwnd, msg, wparam, lparam),
+            }
+        }
+    }
+}
+
 #[cfg(target_os = "macos")]
 mod macos_dock {
     use super::TaskbarState;
@@ -275,6 +705,7 @@ mod tests {
             vertical_export: VerticalExport::Off,
             is_live: false,
             live_status: LiveStatus::NotLive,
+            filename_template: "%(title)s.%(ext)s".into(),
             progress,
             speed: "—".into(),
             eta: "—".into(),
