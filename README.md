@@ -39,27 +39,54 @@ Paste any **YouTube**, **Twitch VOD**, or **Kick VOD** link to inspect quality t
   - **Audio Mode**: Studio-grade extraction in **MP3**, **FLAC**, **OPUS**, or **M4A**.
   - **Live Estimated File Size**: Calculates stream size from metadata or bitrate × duration and dynamically scales in real time as you adjust the VOD trimmer.
 
-- **VOD Clip / Time-Range Trimmer**
+- **VOD Clip / Time-Range Trimmer & 9:16 Vertical Export**
   - Download just a specific segment (`HH:MM:SS`) of long Twitch/Kick VODs or YouTube videos with a visual timeline bar and `-30s` / `+30s` nudges.
   - **Fast Lossless Stream Copy** by default (20×–50× faster, zero re-encoding), with an optional **Frame-Accurate Cut (Re-encode)** toggle when exact frame precision is required.
+  - **9:16 Vertical Exporter**: Export Shorts/Reels/TikTok directly in **9:16 Center Crop** or **9:16 Blur Fit**.
+  - **Live Status Awareness**: Detects YouTube `LIVE`, `UPCOMING`, `POST-LIVE · PROCESSING`, and `WAS LIVE · VOD` streams with safe fragment concurrency & exponential backoff.
 
-- **Download Queue & History**
-  - **Pause & Resume** from the exact same spot (`--continue`), preserving partial files on pause.
+- **Download Queue, Persistence & Safety**
+  - **Pause & Resume** across app restarts via atomic `queue.json` persistence and isolated per-job 32-char `cache/tmp` staging folders (plus startup orphan temp sweeper).
+  - **Disk Space Guard**: Checks free drive space against estimated download size + 512 MiB muxing headroom (and configurable `1/2/5/10 GB` minimum reserve) before starting.
+  - **Custom Filename Templates**: Built-in presets (`Title Only`, `Creator - Title`, `Date - Title`, `Date - Creator - Title [Quality]`) plus custom `yt-dlp` templates with live preview.
   - Real-time progress bar, human-readable downloaded size (`KB`/`MB`/`GB`), smoothed download speed (`MB/s`), and human-readable ETA.
   - Automatic **process-tree termination** (`yt-dlp`, `ffmpeg`, `aria2c`) on Pause, Cancel, and App Quit — zero orphaned background processes.
-  - Automatic **residual file cleanup** (`.part`, `.ytdl`, `.aria2`, `.temp.*`) when cancelling or deleting incomplete downloads.
   - Persisted **Download History** with one-click **Reveal in Explorer** and **Load in Studio**.
 
-- **Engine & Performance**
-  - **Auto-Managed Binaries**: Automatically detects `yt-dlp`, `ffmpeg`, and optional `aria2c` in `%APPDATA%\klipbox\bin` (falling back to System PATH), with one-click in-app installation.
+- **OS Integration & Personalization**
+  - **4 Live Studio Themes**: **Obsidian Studio**, **Midnight Indigo**, **Emerald Noir**, and **Crimson Broadcast** — switch instantaneously in Settings.
+  - **Taskbar & Dock Progress**: Native Windows Taskbar progress bar (`ITaskbarList3`) and macOS Dock percentage badge (`NSDockTile`).
+  - **Native Desktop Notifications**: OS toast alerts (Windows Toast, macOS Notification Center, Linux libnotify) when downloads complete or fail.
+  - **System Tray Integration (Windows)**: Live progress hover tooltip, Hide/Restore window, and right-click **Pause All / Resume All / Quit** menu.
+  - **Settings & Presets Backup**: One-click JSON export/import of settings, themes, and saved Studio presets.
+
+- **Scriptable CLI Mode (`klipbox` & `klipbox-cli`)**
+  - Standalone headless binary (`klipbox-cli`) sharing the exact same engine, settings, presets, queue, and managed binaries — plus a **`klipbox`** shell alias (`klipbox` with no args opens the GUI; `klipbox <cmd>` runs CLI mode).
+  - Commands: `analyze`, `download` (`dl`), `batch`, `queue`, `engine`, `config`, and `backup`, with styled terminal cards, spinners, progress bars, `--json` NDJSON streaming, and deterministic exit codes.
+
+- **Engine, Auto-Updater & Diagnostics**
+  - **Auto-Managed Binaries & Auto-Updater**: Automatically detects, installs, and updates `yt-dlp`, `ffmpeg`, and `aria2c`, plus in-app GitHub Releases auto-updater for Klipbox itself.
   - **Kick & Twitch VOD Speed Boost**: Configurable **Concurrent HLS Fragments** (`4x` / `8x` / `12x` / `16x`) using `yt-dlp`'s multi-threaded native HLS downloader.
   - **YouTube Turbo Mode**: Optional 16-connection **`aria2c`** accelerator for full YouTube videos, plus `ratebypass` HLS + persistent HTTP connections for trimmed clips.
   - **Browser Cookies (Auth)**: Select **Chrome**, **Edge**, **Firefox**, or **Brave** in Settings to bypass YouTube bot checks and unlock subscriber-only Twitch VODs.
-
-- **Responsive Obsidian Dark Studio UI**
-  - Adaptive layout across **Compact** (`680×520`), **Standard**, and **Wide / Fullscreen / 4K** (`≥ 1360px`) resolutions with collapsible icon-rail sidebar and 2-column fullscreen studio layouts.
-  - Bundled **Plus Jakarta Sans** typography and **Cascadia Mono** for clean readability.
   - **Diagnostics**: Per-session timestamped log files under `%APPDATA%\klipbox\logs\` (25 MB automatic retention cap) and Windows `.dmp` minidump + backtrace crash reports under `%APPDATA%\klipbox\crashes\`.
+
+---
+
+## CLI Quick Start
+
+When installed with the Windows Installer (**Add `klipbox` / `klipbox-cli` to user PATH** enabled) or added to `PATH` from the Portable/macOS/Linux bundle:
+
+```bash
+klipbox                                                  # Launch the Desktop Studio GUI
+klipbox analyze <URL>                                    # Inspect formats, live status & sizes
+klipbox dl <URL> -q 1080p                                # Download 1080p video
+klipbox dl <URL> -a -f mp3                               # Extract MP3 audio
+klipbox dl <URL> --start 01:00 --end 02:30 --vertical crop  # Clip & export 9:16 Short
+klipbox batch urls.txt --preset "1080p Fast (MP4)"       # Batch download from file or stdin
+klipbox queue resume --all                               # Resume paused GUI/CLI downloads
+klipbox engine update                                    # Update yt-dlp, ffmpeg & aria2c
+```
 
 ---
 
@@ -103,15 +130,17 @@ Download the latest release for your OS from the **GitHub Releases** page:
 
 ### Development Run & Tests
 ```powershell
-git clone <your-repo-url> klipbox
+git clone https://github.com/0zul/klipbox.git
 cd klipbox
-git checkout dev
 
-# Run unit tests
-cargo test
+# Run all workspace unit tests
+cargo test --workspace
 
-# Run in development mode
-cargo run
+# Run the Desktop Studio GUI
+cargo run --bin klipbox
+
+# Run the CLI
+cargo run --bin klipbox-cli -- --help
 ```
 
 ### Build Release Packages (Portable ZIP + Windows Installer)
@@ -129,32 +158,24 @@ This builds the optimized release binary (`target\release\klipbox.exe`) with the
 ```text
 klipbox/
 ├── assets/
-│   ├── fonts/               # Embedded Plus Jakarta Sans font family
-│   ├── icon.ico             # Multi-resolution Windows app & installer icon
-│   └── icon.png             # 256×256 transparent app icon
+│   ├── fonts/                       # Embedded Plus Jakarta Sans font family
+│   ├── icon.ico                     # Multi-resolution Windows app & installer icon
+│   └── icon.png                     # 256×256 transparent app icon
+├── crates/
+│   ├── klipbox-core/                # Shared GPU-free engine, models, disk guard, binaries & updater
+│   ├── klipbox-gui/                 # GPUI Desktop Studio (themes, OS tray/taskbar/notifications, UI)
+│   └── klipbox-cli/                 # Headless terminal CLI (analyze, dl, batch, queue, engine, config, backup)
 ├── packaging/
-│   ├── windows/klipbox.iss          # Inno Setup 6 per-user Windows installer
+│   ├── windows/klipbox.iss          # Inno Setup 6 per-user Windows installer + PATH registration
+│   ├── windows/klipbox.cmd          # Windows `klipbox` alias shim (no-arg GUI, args CLI)
+│   ├── unix/klipbox.sh              # macOS/Linux `klipbox` alias shim
 │   ├── macos/Info.plist.template    # macOS Klipbox.app bundle metadata
 │   └── linux/klipbox.desktop        # Linux XDG desktop launcher entry
 ├── scripts/
-│   └── build-release.ps1    # Automated release packager (Portable + Setup)
-├── src/
-│   ├── main.rs              # GPUI app entry point, tracing filter, quit hooks
-│   ├── theme.rs             # Obsidian Dark Studio theme & font registration
-│   ├── model.rs             # Platform detection, formats, trim, size & settings
-│   ├── runtime.rs           # Global Tokio runtime & %APPDATA%\klipbox paths
-│   ├── binaries.rs          # Auto-managed yt-dlp / ffmpeg / aria2c installer
-│   ├── engine.rs            # Async yt-dlp / ffmpeg / aria2c runner & cleanup
-│   ├── logger.rs            # Per-session timestamped .log writer (25 MB cap)
-│   ├── crash.rs             # Windows minidump (.dmp) & panic report generator
-│   └── ui/
-│       ├── mod.rs           # App shell, TitleBar, adaptive sidebar & job control
-│       ├── studio.rs        # Smart URL bar, preview, format picker & VOD trimmer
-│       ├── queue.rs         # Live download queue with Pause/Resume & progress
-│       ├── history.rs       # Persisted completed downloads history
-│       └── settings.rs      # Output folder picker, concurrency, cookies & binaries
-├── build.rs                 # Embeds icon, Windows version info & Git commit ID
-└── Cargo.toml
+│   ├── build-release.ps1            # Automated release packager (Portable ZIP + Windows Setup)
+│   └── generate-changelog.py        # Categorized GitHub Release changelog generator
+├── LICENSE                          # MIT License
+└── Cargo.toml                       # Virtual 3-crate Cargo workspace manifest
 ```
 
 ---
