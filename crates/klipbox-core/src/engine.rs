@@ -748,7 +748,9 @@ pub async fn run_download<F>(
         args.push(parent.to_string_lossy().to_string());
     }
 
-    let filename_tmpl = if let Some(trim) = job.trim
+    let filename_tmpl = if !job.filename_template.trim().is_empty() {
+        job.filename_template.as_str()
+    } else if let Some(trim) = job.trim
         && trim.enabled
         && trim.end_secs > trim.start_secs
     {
