@@ -2,7 +2,8 @@ use crate::binaries::BinaryState;
 use crate::crash;
 use crate::disk;
 use crate::logger;
-use crate::model::{self, BrowserCookies, StudioTheme};
+use crate::model::{self, BrowserCookies, FilenameTemplate, StudioTheme};
+use crate::os_integration;
 use crate::runtime;
 use crate::theme::{self, Palette};
 use crate::ui::{KlipboxApp, LayoutTier};
@@ -460,6 +461,150 @@ pub fn render_settings(
                             cx.notify();
                         })),
                 ),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .pt_2()
+                .border_t_1()
+                .border_color(Palette::border_subtle())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Palette::fg_primary())
+                                .child("System Tray Integration"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child("Keep Klipbox accessible in the system tray with live progress & Pause/Resume menu"),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .items_center()
+                        .gap_2()
+                        .when(cfg!(target_os = "windows") && app.settings.system_tray, |el| {
+                            el.child(
+                                Button::new("settings-hide-to-tray")
+                                    .ghost()
+                                    .xsmall()
+                                    .label("Hide to Tray")
+                                    .on_click(cx.listener(|_, _, _, _| {
+                                        os_integration::hide_main_window_to_tray();
+                                    })),
+                            )
+                        })
+                        .child(
+                            Switch::new("switch-system-tray")
+                                .checked(app.settings.system_tray)
+                                .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                                    this.settings.system_tray = *checked;
+                                    this.settings.save();
+                                    os_integration::set_system_tray_enabled(*checked);
+                                    this.sync_taskbar_progress();
+                                    cx.notify();
+                                })),
+                        ),
+                ),
+        )
+        .child(
+            v_flex()
+                .gap_2()
+                .pt_2()
+                .border_t_1()
+                .border_color(Palette::border_subtle())
+                .child(
+                    v_flex()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Palette::fg_primary())
+                                .child("Filename Template"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child(format!(
+                                    "Preview: {}",
+                                    app.settings
+                                        .filename_template
+                                        .preview(&app.settings.custom_filename_template)
+                                )),
+                        ),
+                )
+                .child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_1p5()
+                        .children(FilenameTemplate::ALL.into_iter().map(|tmpl| {
+                            let selected = app.settings.filename_template == tmpl;
+                            div()
+                                .id(SharedString::from(format!("fn-tmpl-{}", tmpl.label())))
+                                .cursor_pointer()
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.settings.filename_template = tmpl;
+                                    this.settings.save();
+                                    cx.notify();
+                                }))
+                                .px_2p5()
+                                .py_1()
+                                .rounded(px(6.))
+                                .border_1()
+                                .bg(if selected {
+                                    Palette::accent().alpha(0.16)
+                                } else {
+                                    Palette::bg_elevated()
+                                })
+                                .border_color(if selected {
+                                    Palette::accent()
+                                } else {
+                                    Palette::border()
+                                })
+                                .text_xs()
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .text_color(if selected {
+                                    Palette::accent()
+                                } else {
+                                    Palette::fg_secondary()
+                                })
+                                .child(tmpl.label())
+                        })),
+                )
+                .when(app.settings.filename_template == FilenameTemplate::Custom, |el| {
+                    el.child(
+                        h_flex()
+                            .gap_2()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .child(Input::new(&app.custom_filename_input)),
+                            )
+                            .child(
+                                Button::new("settings-save-fn-tmpl")
+                                    .primary()
+                                    .small()
+                                    .icon(IconName::Check)
+                                    .label("Save")
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.apply_custom_filename_template(cx);
+                                    })),
+                            ),
+                    )
+                }),
         );
 
     let theme_card = render_theme_card(app, cx);
