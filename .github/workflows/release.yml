@@ -55,6 +55,13 @@ jobs:
           }
           & $iscc "/DMyAppVersion=$ver" packaging\windows\klipbox.iss
 
+          # Generate SHA-256 checksum file for Windows release artifacts
+          $lines = Get-ChildItem dist\*.zip, dist\*.exe | Sort-Object Name | ForEach-Object {
+            $hash = (Get-FileHash -Path $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            "$hash  $($_.Name)"
+          }
+          $lines -join "`n" | Set-Content -Path "dist\Klipbox-v$ver-windows-x64.sha256.txt" -Encoding utf8NoBOM
+
       - uses: actions/upload-artifact@v4
         with:
           name: klipbox-windows-x64
@@ -135,10 +142,14 @@ jobs:
             "dist/Klipbox-v${VER}-macos-${{ matrix.arch_label }}.dmg"
           rm -rf "$STAGE" "$APP"
 
+          # Generate SHA-256 checksum file for macOS DMG
+          (cd dist && shasum -a 256 "Klipbox-v${VER}-macos-${{ matrix.arch_label }}.dmg" \
+            > "Klipbox-v${VER}-macos-${{ matrix.arch_label }}.sha256.txt")
+
       - uses: actions/upload-artifact@v4
         with:
           name: klipbox-macos-${{ matrix.arch_label }}
-          path: dist/*.dmg
+          path: dist/*
 
   build-linux:
     name: Linux (x64)
@@ -187,10 +198,14 @@ jobs:
           tar -C dist -czf "dist/Klipbox-v${VER}-linux-x64.tar.gz" "klipbox-v${VER}-linux-x64"
           rm -rf "$PKG"
 
+          # Generate SHA-256 checksum file for Linux archive
+          (cd dist && sha256sum "Klipbox-v${VER}-linux-x64.tar.gz" \
+            > "Klipbox-v${VER}-linux-x64.sha256.txt")
+
       - uses: actions/upload-artifact@v4
         with:
           name: klipbox-linux-x64
-          path: dist/*.tar.gz
+          path: dist/*
 
   publish-release:
     name: Publish GitHub Release
@@ -206,6 +221,10 @@ jobs:
         with:
           path: artifacts
           merge-multiple: true
+
+      - name: Combine Platform SHA-256 Checksums
+        run: |
+          cat artifacts/*.sha256.txt | sort -k2 > artifacts/SHA256SUMS.txt
 
       - name: Generate Release Changelog
         id: changelog
