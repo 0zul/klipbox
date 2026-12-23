@@ -606,6 +606,10 @@ pub struct AppSettings {
     pub disk_space_guard: bool,
     #[serde(default = "default_disk_reserve_gb")]
     pub min_free_space_gb: u64,
+    #[serde(default = "default_true")]
+    pub desktop_notifications: bool,
+    #[serde(default = "default_true")]
+    pub taskbar_progress: bool,
     #[serde(default = "default_presets")]
     pub presets: Vec<DownloadPreset>,
 }
@@ -626,6 +630,8 @@ impl Default for AppSettings {
             theme: StudioTheme::Obsidian,
             disk_space_guard: true,
             min_free_space_gb: default_disk_reserve_gb(),
+            desktop_notifications: true,
+            taskbar_progress: true,
             presets: default_presets(),
         }
     }
