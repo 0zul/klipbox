@@ -385,6 +385,81 @@ pub fn render_settings(
                             ))),
                     )
                 }),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .pt_2()
+                .border_t_1()
+                .border_color(Palette::border_subtle())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Palette::fg_primary())
+                                .child("Native Desktop Notifications"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child("Show OS toast alerts when downloads complete or fail"),
+                        ),
+                )
+                .child(
+                    Switch::new("switch-desktop-notifications")
+                        .checked(app.settings.desktop_notifications)
+                        .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                            this.settings.desktop_notifications = *checked;
+                            this.settings.save();
+                            cx.notify();
+                        })),
+                ),
+        )
+        .child(
+            h_flex()
+                .items_center()
+                .justify_between()
+                .gap_3()
+                .pt_2()
+                .border_t_1()
+                .border_color(Palette::border_subtle())
+                .child(
+                    v_flex()
+                        .flex_1()
+                        .min_w_0()
+                        .gap_0p5()
+                        .child(
+                            div()
+                                .text_sm()
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(Palette::fg_primary())
+                                .child("Taskbar / Dock Progress"),
+                        )
+                        .child(
+                            div()
+                                .text_xs()
+                                .text_color(Palette::fg_muted())
+                                .child("Display live download progress on the Windows Taskbar or macOS Dock icon"),
+                        ),
+                )
+                .child(
+                    Switch::new("switch-taskbar-progress")
+                        .checked(app.settings.taskbar_progress)
+                        .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                            this.settings.taskbar_progress = *checked;
+                            this.settings.save();
+                            this.sync_taskbar_progress();
+                            cx.notify();
+                        })),
+                ),
         );
 
     let theme_card = render_theme_card(app, cx);
